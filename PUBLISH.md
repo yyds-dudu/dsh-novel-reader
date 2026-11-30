@@ -19,7 +19,15 @@ ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPJEGHDdUdTbc8JvqQYs6YDw8ZE66AZSpH+pRPwhlNi4
 2. 点 **New SSH key**
 3. Title 填 `MacBook - DSH 插件发布`，Key type 选 `Authentication Key`
 4. 粘贴上面那段公钥，点 **Add SSH key**
-5. 添加完成后告诉我，我会跑 `ssh -T git@github.com` 验证并完成推送
+5. 添加完成后，验证并推送（本环境 22 端口被代理拦截，走 443 通道）：
+
+   ```bash
+   ssh -T -p 443 git@ssh.github.com          # 应显示 Hi yyds-dudu! ...
+   git config url."ssh://git@ssh.github.com:443/".insteadOf "git@github.com:"
+   git push -u origin main
+   ```
+
+   > **踩坑记录**：本机 `ssh -T git@github.com`（22 端口）被代理网关 `198.18.0.101` 拦截。GitHub 官方支持 SSH over HTTPS，用 `-p 443 git@ssh.github.com` 即可绕过；上面的 `insteadOf` 配置让 git 自动把 `git@github.com:` 改写走 443，一劳永逸。此配置在本机已设置好，推送已验证成功。
 
 ### 0.2 npm 账号（需你本人注册）
 
