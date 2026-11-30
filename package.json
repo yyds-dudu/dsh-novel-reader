@@ -37,9 +37,9 @@
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
-    "docs",
     "icon.svg",
-    "README.md"
+    "README.md",
+    "docs"
   ],
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.2",
