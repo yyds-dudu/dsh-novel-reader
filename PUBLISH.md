@@ -9,8 +9,10 @@
 本机已生成密钥 `~/.ssh/id_ed25519`。**你只需把下面这段公钥复制到 GitHub**：
 
 ```
-ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPJEGHDdUdTbc8JvqQYs6YDw8ZE66AZSpH+pRPwhlNi4 zhangxuan9@asiainfo.com
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPJEGHDdUdTbc8JvqQYs6YDw8ZE66AZSpH+pRPwhlNi4 yyds-dudu-dsh-novel-reader
 ```
+
+> 末尾的 `yyds-dudu-dsh-novel-reader` 只是注释标签，GitHub 仅用来显示，写什么都可以；真正起作用的是前面 `ssh-ed25519 AAAAC3...` 这串。之前版本里出现的公司邮箱只是本机 git 配置的默认值，与你的 GitHub 账号无关，现已去掉。
 
 添加步骤：
 1. 打开 https://github.com/settings/keys （Settings → SSH and GPG keys）
