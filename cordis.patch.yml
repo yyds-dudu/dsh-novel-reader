@@ -1,0 +1,8 @@
+# Bundle 补丁：加载本包主入口（Host 半）。
+# package.json 的 dsh.client 声明让 Web 端加载 ./client（浏览器半），
+# 在输入框旁渲染 📖 图标。
+- insert:
+    - id: novel-reader
+      # 必须是已发布的包名——加载器按此说明符 import。
+      # 带引号是因为 YAML 的普通标量不允许以 '@' 开头。
+      name: "@yyds-dudu/dsh-novel-reader"

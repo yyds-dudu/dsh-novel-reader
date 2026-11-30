@@ -1,0 +1,61 @@
+{
+  "name": "@yyds-dudu/dsh-novel-reader",
+  "version": "1.0.0",
+  "description": "DSH 小说阅读器：在输入框旁悬浮一个轻量小说阅读面板，支持 txt 导入、章节识别跳转、点击翻页、悬浮/钉住、样式自定义、阅读进度记忆与多套样式配置。",
+  "license": "MIT",
+  "type": "module",
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "novel-reader",
+    "小说阅读器",
+    "摸鱼"
+  ],
+  "homepage": "https://github.com/yyds-dudu/dsh-novel-reader#readme",
+  "bugs": {
+    "url": "https://github.com/yyds-dudu/dsh-novel-reader/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yyds-dudu/dsh-novel-reader.git"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md"
+  ],
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.2",
+    "@deepseek-ai/dsh-client-ui-conversation": "^0.1.5-rc.3 || ^0.2.0-rc.1",
+    "react": "^18.2.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}
