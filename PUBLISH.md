@@ -4,15 +4,37 @@
 
 ## 0. 前置：登录
 
-```bash
-# npm 登录（会提示浏览器/一次性密码）
-npm login
+### 0.1 GitHub（SSH key，已为你生成好）
 
-# GitHub：确认能免密推送（任选一种）
-ssh-keygen -t ed25519 -C "zhangxuan9@asiainfo.com"   # 若还没有 key
-# 把 ~/.ssh/id_ed25519.pub 添加到 https://github.com/settings/keys
-ssh -T git@github.com
+本机已生成密钥 `~/.ssh/id_ed25519`。**你只需把下面这段公钥复制到 GitHub**：
+
 ```
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPJEGHDdUdTbc8JvqQYs6YDw8ZE66AZSpH+pRPwhlNi4 zhangxuan9@asiainfo.com
+```
+
+添加步骤：
+1. 打开 https://github.com/settings/keys （Settings → SSH and GPG keys）
+2. 点 **New SSH key**
+3. Title 填 `MacBook - DSH 插件发布`，Key type 选 `Authentication Key`
+4. 粘贴上面那段公钥，点 **Add SSH key**
+5. 添加完成后告诉我，我会跑 `ssh -T git@github.com` 验证并完成推送
+
+### 0.2 npm 账号（需你本人注册）
+
+npm 账号必须用你的邮箱验证，我无法代办。步骤：
+
+1. 打开 https://www.npmjs.com/signup ，用邮箱注册（会收到验证邮件，需点验证链接）
+2. 记住用户名（建议就用 `yyds-dudu`，与 GitHub 一致）
+3. 注册并验证邮箱后，在本机终端执行：
+
+   ```bash
+   npm login
+   ```
+
+   按提示输入 Username / Password / Email，以及邮箱收到的一次性验证码（如开了 2FA）。
+4. 登录成功后 `npm whoami` 会显示你的用户名。完成后告诉我，我来执行 `npm publish`。
+
+> 说明：无 scope 的 `dsh-novel-reader` 已被他人占用，所以发布名用 `@yyds-dudu/dsh-novel-reader`。npm 允许任何人创建以自己用户名为 scope 的包，前提是这个 scope 名没被占用——`@yyds-dudu` 当前未被占用，你注册同名账号后即可发布。
 
 ## 1. 推送 GitHub 公开仓库
 
@@ -64,6 +86,17 @@ git push -u origin add-novel-reader
 - 分类已选 `fun`（摸鱼/娱乐）；描述已按「只说功能、不营销」写。
 - `package.json` 已含 `dsh.bundle.patch` + `cordis.patch.yml`，满足可安装要求。
 - 不要手动编辑市场仓库的两个 README，它们由脚本从 `data/plugins/*.yml` 生成。
+
+## 3.5 替换 README 截图（真实截图）
+
+README 里的 `docs/preview.svg` 目前是示意图，需替换为真实截图：
+
+1. 在 DSH 里点开输入框旁的 📖 图标，展开阅读区（可先导入 `无双.txt` 让画面更真实）
+2. 用 macOS 截图工具截取（`Cmd+Shift+4` 可框选区域），保存为 PNG
+3. 把截图文件放到 `dsh-novel-reader/docs/screenshot.png`，告诉我路径
+4. 我会把 README 的截图引用改为 `docs/screenshot.png` 并校验
+
+> 我这边无法直接截 DSH 窗口：GUI 有 401 认证、没有开放调试端口、系统屏幕录制权限也未开启，所以真图需要你来截。
 
 ## 4. 本地校验（随时可跑）
 
