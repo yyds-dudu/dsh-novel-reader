@@ -1,118 +1,73 @@
-# 发布操作手册（需本机有凭据时执行）
+# 发布状态与剩余步骤（2026-12-01）
 
-本目录的包身份、README、市场条目与 git 提交均已备好。因当前机器没有 npm / GitHub 凭据，**实际发布命令需你在本机登录后执行**。按顺序：
+## 当前状态
 
-## 0. 前置：登录
+| 事项 | 状态 |
+|---|---|
+| 代码 / 文档 / 截图 | 完成，已提交 `e5ea8ee`、`b063142` 并推送 main |
+| GitHub 仓库 `yyds-dudu/dsh-novel-reader` | 已推送，SSH over 443 已验证（`Hi yyds-dudu!`） |
+| npm 包 `@yyds-dudu/dsh-novel-reader` | **未发布**。线上只有 `0.0.0-stage`、`1.0.0`（latest=1.0.0） |
+| npm 登录态 | `npm whoami` = `yyds-dudu`，有效 |
+| npm 发布阻塞 | 每次 publish 都报 `EOTP This operation requires a one-time password`；且 1.2.0 / 1.2.1 / 1.2.2 已被失败的尝试占成「暂存版本」，同号重发报 `E409 Cannot publish over previously staged version` |
+| 市场条目 PR | 分支已推到 fork，**只差建 PR** |
 
-### 0.1 GitHub（SSH key，已为你生成好）
+因为 1.2.x 三个号都被占位，仓库版本已提前改为 **1.2.3**（`b063142` 之后的提交），拿到凭据即可发布。
 
-本机已生成密钥 `~/.ssh/id_ed25519`。**你只需把下面这段公钥复制到 GitHub**：
+## 1. npm 发布（需要你提供凭据，二选一）
 
-```
-ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPJEGHDdUdTbc8JvqQYs6YDw8ZE66AZSpH+pRPwhlNi4 yyds-dudu-dsh-novel-reader
-```
+### 方式 A：Automation token（推荐，一劳永逸）
 
-> 末尾的 `yyds-dudu-dsh-novel-reader` 只是注释标签，GitHub 仅用来显示，写什么都可以；真正起作用的是前面 `ssh-ed25519 AAAAC3...` 这串。之前版本里出现的公司邮箱只是本机 git 配置的默认值，与你的 GitHub 账号无关，现已去掉。
+1. 打开 https://www.npmjs.com/settings/yyds-dudu/tokens
+2. **Generate New Token** → **Classic Token**
+3. 类型选 **Automation**（跳过 2FA 交互，专供 CI 与脚本发布）
+4. 复制生成的 token（形如 `npm_xxx`）发给我
+5. 我执行：`cd 本目录 && npm publish --access public`，随后 `npm view @yyds-dudu/dsh-novel-reader version` 校验
 
-添加步骤：
-1. 打开 https://github.com/settings/keys （Settings → SSH and GPG keys）
-2. 点 **New SSH key**
-3. Title 填 `MacBook - DSH 插件发布`，Key type 选 `Authentication Key`
-4. 粘贴上面那段公钥，点 **Add SSH key**
-5. 添加完成后，验证并推送（本环境 22 端口被代理拦截，走 443 通道）：
+> 注意：npm 页面顶部提示「绕过 2FA 的 token 正在收紧」——账号变更在 2026-08 起限制，直连发布 2027-01 起禁用；现在 Automation token 仍可正常发布。
 
-   ```bash
-   ssh -T -p 443 git@ssh.github.com          # 应显示 Hi yyds-dudu! ...
-   git config url."ssh://git@ssh.github.com:443/".insteadOf "git@github.com:"
-   git push -u origin main
-   ```
+### 方式 B：一次性密码（最快，30 秒有效期）
 
-   > **踩坑记录**：本机 `ssh -T git@github.com`（22 端口）被代理网关 `198.18.0.101` 拦截。GitHub 官方支持 SSH over HTTPS，用 `-p 443 git@ssh.github.com` 即可绕过；上面的 `insteadOf` 配置让 git 自动把 `git@github.com:` 改写走 443，一劳永逸。此配置在本机已设置好，推送已验证成功。
+1. 我在发布前告诉你「准备发布」
+2. 你打开验证器 App，读出当前 6 位码发我
+3. 我执行 `npm publish --access public --otp <码>`
 
-### 0.2 npm 账号（需你本人注册）
+> 失败原因说明：浏览器里显示 `Authentication Successful` 只代表拿到了登录态，不等于通过单次发布的一次性校验；npm CLI 在 EOTP 时打印的授权 URL 会被遮成 `***` 并立即退出，无法在非交互 shell 里替你走完。
 
-npm 账号必须用你的邮箱验证，我无法代办。步骤：
+## 2. 市场 PR（两种收尾，任选）
 
-1. 打开 https://www.npmjs.com/signup ，用邮箱注册（会收到验证邮件，需点验证链接）
-2. 记住用户名（建议就用 `yyds-dudu`，与 GitHub 一致）
-3. 注册并验证邮箱后，在本机终端执行：
+分支与文件均已就绪：`yyds-dudu/awesome-dsh-plugin` 的 `add-novel-reader` 分支，新增 `data/plugins/yyds-dudu__dsh-novel-reader.yml`（内容 = 本目录 `dsh-catalog-entry.yml`），已跑官方校验 `node scripts/generate-readme.mjs` 通过（13928 条）。
 
-   ```bash
-   npm login
-   ```
+### 方式 A：点一下
 
-   按提示输入 Username / Password / Email，以及邮箱收到的一次性验证码（如开了 2FA）。
-4. 登录成功后 `npm whoami` 会显示你的用户名。完成后告诉我，我来执行 `npm publish`。
+打开下面已带参数的比对页，点绿色 **Create pull request**：
 
-> 说明：无 scope 的 `dsh-novel-reader` 已被他人占用，所以发布名用 `@yyds-dudu/dsh-novel-reader`。npm 允许任何人创建以自己用户名为 scope 的包，前提是这个 scope 名没被占用——`@yyds-dudu` 当前未被占用，你注册同名账号后即可发布。
+https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/compare/main...yyds-dudu:awesome-dsh-plugin:add-novel-reader?expand=1
 
-## 1. 推送 GitHub 公开仓库
+标题 `feat: add yyds-dudu/dsh-novel-reader`，正文见本目录 `docs/pr-body.md`。
 
-```bash
-cd /Users/zhangxuan/.dsh/日常对话/dsh-novel-reader
-git remote add origin git@github.com:yyds-dudu/dsh-novel-reader.git   # 若已存在可跳过
-git branch -M main
-git push -u origin main
-```
+### 方式 B：给我 GitHub PAT，我建 PR
 
-> 仓库 `yyds-dudu/dsh-novel-reader` 已存在且为空（默认分支 main），推送会直接填充。
+1. 打开 https://github.com/settings/tokens
+2. **Fine-grained token**（或 Classic Token，勾 `public_repo`）
+3. 权限：至少 `Contents: Read` + `Pull requests: Read and write`（Classic 则只需 `public_repo`）
+4. 发我，我用 `POST /repos/awesome-dsh-plugin/awesome-dsh-plugin/pulls` 建 PR 并把链接回贴
 
-## 2. 发布 npm
+> 本机没有 `gh` CLI、没有 `GITHUB_TOKEN`、没有 `~/.git-credentials`；SSH key 只授权推自己的 fork，调不了 API。桌面自动化接管浏览器会干扰你正在使用的 Edge，已停止。
 
-注意：**npm 上无 scope 的 `dsh-novel-reader` 已被他人占用**，因此发布名用 scope 包 `@yyds-dudu/dsh-novel-reader`（安装目标 `@yyds-dudu/dsh-novel-reader@1.0.0`）。
+## 3. 仓库 About（你自己改，1 分钟）
 
-```bash
-cd /Users/zhangxuan/.dsh/日常对话/dsh-novel-reader
-npm publish --access public
-# 验证
-npm view @yyds-dudu/dsh-novel-reader version
-```
+仓库描述还是旧文案 `DSH小说阅读器，摸鱼神器`。在 https://github.com/yyds-dudu/dsh-novel-reader → 右侧 About 齿轮 → Description 换成：
 
-## 3. 提交到市场索引（Awesome DSH Plugin）
+> DSH 插件：在输入框旁就地阅读小说的面板，支持自动多源检索、txt 下载与多本书书架
 
-市场索引仓库：`https://github.com/awesome-dsh-plugin/awesome-dsh-plugin`，投稿方式是 **PR 加一个文件**：`data/plugins/yyds-dudu__dsh-novel-reader.yml`，内容已在本目录的 `dsh-catalog-entry.yml` 备好。
-
-```bash
-# 方式 A：GitHub 网页（最简单）
-# 1) 打开 https://github.com/awesome-dsh-plugin/awesome-dsh-plugin/fork 先 fork
-# 2) 在 fork 里新建文件 data/plugins/yyds-dudu__dsh-novel-reader.yml
-#    粘贴本目录 dsh-catalog-entry.yml 的内容
-# 3) 发起 Pull Request
-
-# 方式 B：命令行（需已配置 GitHub 凭据）
-git clone https://github.com/<你的账号>/awesome-dsh-plugin.git
-cd awesome-dsh-plugin
-cp /Users/zhangxuan/.dsh/日常对话/dsh-novel-reader/dsh-catalog-entry.yml data/plugins/yyds-dudu__dsh-novel-reader.yml
-git checkout -b add-novel-reader
-git add data/plugins/yyds-dudu__dsh-novel-reader.yml
-git commit -m 'feat: add yyds-dudu/dsh-novel-reader'
-git push -u origin add-novel-reader
-# 再到 GitHub 网页发起 PR
-```
-
-**提交前注意**（来自市场 `contributing.md` 的硬性要求）：
-- 仓库需创建满 1 天（当前 2026-11-30 创建，明天之后提交才不会被 CI 自动拒）。
-- 给仓库加 `dsh-plugin` topic：`https://github.com/yyds-dudu/dsh-novel-reader` → Settings → Topics。
-- 分类已选 `fun`（摸鱼/娱乐）；描述已按「只说功能、不营销」写。
-- `package.json` 已含 `dsh.bundle.patch` + `cordis.patch.yml`，满足可安装要求。
-- 不要手动编辑市场仓库的两个 README，它们由脚本从 `data/plugins/*.yml` 生成。
-
-## 3.5 替换 README 截图（真实截图）
-
-README 里的 `docs/preview.svg` 目前是示意图，需替换为真实截图：
-
-1. 在 DSH 里点开输入框旁的 📖 图标，展开阅读区（可先导入 `无双.txt` 让画面更真实）
-2. 用 macOS 截图工具截取（`Cmd+Shift+4` 可框选区域），保存为 PNG
-3. 把截图文件放到 `dsh-novel-reader/docs/screenshot.png`，告诉我路径
-4. 我会把 README 的截图引用改为 `docs/screenshot.png` 并校验
-
-> 我这边无法直接截 DSH 窗口：GUI 有 401 认证、没有开放调试端口、系统屏幕录制权限也未开启，所以真图需要你来截。
+Topics 已有 `dsh-plugin`（市场 CI 硬性要求，无需再加）。仓库创建于 2026-11-30，已满 1 天。
 
 ## 4. 本地校验（随时可跑）
 
 ```bash
 cd /Users/zhangxuan/.dsh/日常对话/dsh-novel-reader
 node --check client.js
+node --check index.js
 python3 -c "import json;[json.load(open(f)) for f in ['package.json','locale/en.json','locale/zh.json']];print('JSON OK')"
-npm pack --dry-run        # 预演打包内容
+npm pack --dry-run        # 预演打包内容（26 files / 1.3MB）
 ```

@@ -158,3 +158,17 @@
 **卡点**：`~/.npmrc` 里的 npm token 已 401 失效，`npm publish` 无法执行，需用户重新 `npm login` 或提供新 token 后再发布 1.2.0。
 
 **踩坑**：阅读面板默认「精确贴合输入框」高度只有 114px，正文只露出两行；截图前要拖右下角把手（`se` 方向）向下 300–400px 放大面板，正文按新尺寸自动重排。临时实例里该尺寸会持久化到 localStorage profile。
+## 2026-12-01 追加：发布执行与阻塞点
+
+**已完成（我这边能做的全部）**
+- 版本号前置到 `1.2.3`（1.2.0/1.2.1/1.2.2 已被 npm 暂存占位），README 安装示例同步；
+- 新建 `docs/pr-body.md` 作为市场 PR 正文；
+- 市场仓库 fork 分支 `add-novel-reader` 已推送，官方校验脚本本地通过（exit 0 / 13928 entries）；
+- `PUBLISH.md` 重写为「当前状态 + 剩余步骤」手册，删掉已过期的 SSH 公钥与手截截图章节；
+- `node --check` client.js / index.js 通过，三份 JSON 解析通过，`npm pack --dry-run` 26 files。
+
+**阻塞（需用户凭据）**
+- npm：`EOTP`，需 Automation token 或实时 OTP；
+- GitHub PR：本机无 gh / TOKEN / git-credential，需 PAT 或在网页点一次 Create pull request。
+
+**踩坑**：npm CLI 遇 EOTP 时打印的授权链接被遮成 `***` 且立即退出，无法在非交互 shell 完成 web 授权；每次失败还会在 npm 侧留下暂存版本号，导致该版本号永久不可再用（只能换号）。桌面自动化操作 Edge 会与用户当前浏览行为冲突（窗口标题在操作瞬间变成用户的搜索页），应立即停手。
