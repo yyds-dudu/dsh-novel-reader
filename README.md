@@ -64,12 +64,12 @@
 
 ### 方式一：npm（推荐）
 
-在 DSH 中安装并启用本 bundle（包名 `@yyds-dudu/dsh-novel-reader`，版本 `1.2.0`）：
+在 DSH 中安装并启用本 bundle（包名 `@yyds-dudu/dsh-novel-reader`，版本 `1.2.2`）：
 
 1. 通过插件面板的「从 npm 安装 bundle」入口，安装目标填写：
 
    ```
-   @yyds-dudu/dsh-novel-reader@1.2.0
+   @yyds-dudu/dsh-novel-reader@1.2.2
    ```
 
 2. 启用后**刷新 DSH 窗口**，输入框左侧即出现 📖 图标。
