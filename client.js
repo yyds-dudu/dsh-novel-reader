@@ -1,5 +1,6 @@
 window.__ModuleLoader__.load({
-  id: '@local/dsh-novel-reader',
+  // 与包名一致：加载器按 manifest 包名组织浏览器模块图，id 不一致会导致模块无法挂载。
+  id: '@yyds-dudu/dsh-novel-reader',
   factory(require) {
     const React = require('react');
     const h = React.createElement;
@@ -9,6 +10,23 @@ window.__ModuleLoader__.load({
     const STORE_KEY = NS + ':state';
     const TEXT_KEY = NS + ':text'; // 全文单独存：大文件下翻页只写轻量元数据，避免每页重复序列化整本小说
     const PROFILES_KEY = NS + ':profiles'; // 多套样式配置：{ 名称: style对象 }
+    const DB_NAME = 'dsh-novel-reader'; // IndexedDB：本地书架（元数据 + 正文）
+    const SOURCES_KEY = NS + ':sources'; // 用户自填书源，存 JSON 数组
+    const HIDDEN_KEY = NS + ':hidden-sources'; // 用户删除的社区书源 id，重启后仍生效
+    const MAX_BOOK_TEXT = 2000000; // 单本正文上限，防止异常页面撑爆本地存储
+    const BUILTIN_SOURCES = [
+      { id: 'daizhige', name: '殆知阁（公版古典）' },
+      { id: 'wikisource', name: '维基文库（自由授权）' },
+    ];
+    // 自定义书源的示例模板：新手可以直接照着改
+    const SAMPLE_SOURCE = {
+      name: '示例站点',
+      search: {
+        url: 'https://example.com/search?q={q}&page={page}',
+        item: '<a href="(?<url>[^"]+)"[^>]*>(?<title>[^<]+)</a>',
+      },
+      book: { content: '<div class="content">(?<body>[\s\S]+?)</div>' },
+    };
 
     // 给任意颜色套上透明度：alpha>=1 原样返回；支持 #rgb/#rrggbb 与 rgb()/rgba()
     function withOpacity(color, alpha) {
@@ -73,6 +91,41 @@ window.__ModuleLoader__.load({
         resizeHint: 'Drag the window edge to resize; changes are saved automatically',
         reopenHint: 'Book data was cleared by the browser; please re-import the same file to resume.',
         imported: 'Imported: {name} · {chapters} chapters',
+        searchTitle: 'Find books', searchPlaceholder: 'Title or keyword', searchButton: 'Search',
+        searching: 'Searching…', searchEmpty: 'Type a keyword and search. Built-in source is public-domain classics.',
+        searchNoResult: 'No results', manageSources: 'Sources', sourceLabel: 'Source', sourceDaizhige: 'Daizhige (public domain)', sourceWikisource: 'Wikisource (free license)',
+        shelfTitle: 'Bookshelf', shelfEmpty: 'No books yet. Search online or import a .txt.',
+        openBook: 'Open', download: 'Download txt', deleteBook: 'Delete', back: 'Back',
+        sourcesTitle: 'Custom sources', sourcesHint: 'JSON array. Each item: name, search.url ({q}, optional {page}), search.item regex with named groups url/title, book.content regex (optional named group body). Example below; save then pick it in Find books.',
+        sourcesSave: 'Save sources', sourcesSaved: 'Saved {count} custom source(s)', sourcesInvalid: 'Invalid JSON',
+        importBook: 'Import', importingBook: 'Downloading…', serverUnreachable: 'Cannot reach local service. Is the plugin host running?',
+        bookImported: 'Imported: {title}', bookTruncated: ' (text truncated)',
+        confirmDeleteBook: 'Delete "{title}"? The local text will be removed too.', currentReading: 'Reading',
+        healthRun: '🩺 Check', healthBusy: 'Checking…', healthProgress: 'Checking {done}/{total}',
+        healthDone: 'Checked: {ok}/{total} available',
+        stopLabel: '⏹ Stop', searchFrom: 'From: {name}', unknownSource: 'unknown source',
+        searchContinue: 'Search other sources →', searchContinueShort: 'Search again', searchStopped: 'Stopped',
+        searchProgress: 'Searching: {name} ({i}/{n})',
+        searchAllFailed: 'Tried {n} sources, none matched "{q}"', noSources: 'No available sources',
+        fetchingAll: 'Fetching all chapters and downloading txt… (delete the book in the shelf to abort)',
+        importedAndDownloaded: 'Imported and downloaded: {name}.txt',
+        importDownloadFailed: 'Added to shelf, but the automatic download failed: {msg}',
+        downloadedOk: 'Downloaded: {name}.txt', downloadFailed: 'Download failed: {msg}',
+        deletedDownloadStopped: 'Deleted; download stopped', deletedOne: 'Deleted', deleteFailed: 'Delete failed: {msg}',
+        downloadStopped: 'Download stopped', downloadingShelf: '⏳ Downloading',
+        sourcesManageTitle: 'Source management', sourceAdd: '＋ New', sourceAddTitle: 'New source', sourceEditTitle: 'Edit source',
+        saveLabel: 'Save',
+        sourceEditorHint: 'Paste a Legado (reading3) source JSON (object or array). Rules only; @js:, <js>, java.* and XPath are rejected.',
+        sourcesSummary: 'Built-in {b} · Community {c} (✔{ok} OK) · Custom {n}',
+        sourcesBuiltinGroup: 'Built-in sources (read-only)', sourcesBuiltinTag: 'Licensed content',
+        sourcesCustomGroup: 'Custom sources (editable)',
+        sourcesCustomEmpty: 'No custom sources yet. Click “＋ New” to add one.',
+        sourcesCommunityGroup: 'Community sources ({n}, disable or delete)',
+        sourceDisabledTag: ' · disabled', sourceDisable: 'Disable', sourceEnable: 'Enable',
+        editLabel: 'Edit', deleteLabel: 'Delete', sourceNameFallback: 'Source {n}',
+        sourceSaved: 'Saved {n} custom source(s)', sourceSaveFailed: 'Save failed: {msg}', sourceDeleted: 'Deleted: {name}',
+        confirmDeleteSource: 'Delete source "{name}"?', confirmDeleteCommunity: 'Delete community source "{name}"?',
+        loadingChapter: 'Loading this chapter…', reloadChapter: 'Reload chapter', onlineTag: ' · online', wordsWan: '0k words',
       },
       zh: {
         name: '小说', import: '导入 txt', importing: '导入中…', settings: '设置', close: '收起',
@@ -106,6 +159,41 @@ window.__ModuleLoader__.load({
         resizeHint: '拖动窗口边缘可调整大小，改动会自动保存',
         reopenHint: '书籍正文已被浏览器清理，请重新导入同一文件继续阅读。',
         imported: '已导入：{name} · 共 {chapters} 章',
+        searchTitle: '找书', searchPlaceholder: '书名或关键词', searchButton: '搜索',
+        searching: '搜索中…', searchEmpty: '输入关键词后搜索；内置源为公版古典文献。',
+        searchNoResult: '没有找到结果', manageSources: '书源', sourceLabel: '书源', sourceDaizhige: '殆知阁（公版古典）', sourceWikisource: '维基文库（自由授权）',
+        shelfTitle: '书架', shelfEmpty: '书架还是空的，去「找书」或导入一份 txt。',
+        openBook: '打开', download: '下载 txt', deleteBook: '删除', back: '返回',
+        sourcesTitle: '自定义书源', sourcesHint: 'JSON 数组，每项：name、search.url（含 {q}，可选 {page}）、search.item 正则需命名组 url/title、book.content 正则（可选命名组 body）。下面是示例，保存后在「找书」里选择。',
+        sourcesSave: '保存书源', sourcesSaved: '已保存 {count} 个自定义书源', sourcesInvalid: 'JSON 格式有误',
+        importBook: '导入', importingBook: '下载中…', serverUnreachable: '连不上本地服务，请确认插件宿主已运行。',
+        bookImported: '已导入：{title}', bookTruncated: '（正文过长已截断）',
+        confirmDeleteBook: '确定删除「{title}」？本地正文也会一起删除。', currentReading: '在读',
+        healthRun: '🩺 体检', healthBusy: '体检中…', healthProgress: '体检中 {done}/{total}',
+        healthDone: '体检完成：{ok}/{total} 可用',
+        stopLabel: '⏹ 停止', searchFrom: '来自：{name}', unknownSource: '未知书源',
+        searchContinue: '继续搜索其他书源 →', searchContinueShort: '继续搜索', searchStopped: '已停止',
+        searchProgress: '正在搜索：{name}（{i}/{n}）',
+        searchAllFailed: '已试过 {n} 个书源，都没有找到「{q}」', noSources: '没有可用的书源',
+        fetchingAll: '正在抓取全部章节并下载 txt…（可在书架点 ✕ 删除来中止）',
+        importedAndDownloaded: '已导入并下载：{name}.txt',
+        importDownloadFailed: '已加入书架，但自动下载失败：{msg}',
+        downloadedOk: '已下载：{name}.txt', downloadFailed: '下载失败：{msg}',
+        deletedDownloadStopped: '已删除，下载任务已停止', deletedOne: '已删除', deleteFailed: '删除失败：{msg}',
+        downloadStopped: '已停止下载', downloadingShelf: '⏳ 下载中',
+        sourcesManageTitle: '书源管理', sourceAdd: '＋ 新增', sourceAddTitle: '新增书源', sourceEditTitle: '编辑书源',
+        saveLabel: '保存',
+        sourceEditorHint: '粘贴阅读3 / Legado 书源 JSON（单个对象或数组）。仅支持纯规则；含 @js: / <js> / java.* / XPath 的会报错。',
+        sourcesSummary: '内置 {b} · 社区 {c}（✔{ok} 可用）· 自定义 {n}',
+        sourcesBuiltinGroup: '内置书源（不可删除）', sourcesBuiltinTag: '合规内容源',
+        sourcesCustomGroup: '自定义书源（可编辑/删除）',
+        sourcesCustomEmpty: '还没有自定义书源，点右上角「＋ 新增」导入',
+        sourcesCommunityGroup: '社区书源（{n}，可停用/删除）',
+        sourceDisabledTag: ' · 已停用', sourceDisable: '停用', sourceEnable: '启用',
+        editLabel: '编辑', deleteLabel: '删除', sourceNameFallback: '书源 {n}',
+        sourceSaved: '已保存，共 {n} 个自定义书源', sourceSaveFailed: '保存失败：{msg}', sourceDeleted: '已删除：{name}',
+        confirmDeleteSource: '确定删除书源「{name}」？', confirmDeleteCommunity: '确定删除社区书源「{name}」？',
+        loadingChapter: '正在加载本章…', reloadChapter: '重新加载本章', onlineTag: ' · 在线', wordsWan: ' 万字',
       },
     };
 
@@ -238,6 +326,16 @@ window.__ModuleLoader__.load({
             return d && typeof d === 'object' && !Array.isArray(d) ? d : {};
           } catch (e) { return {}; }
         }
+        // 自定义书源：JSON 数组，损坏时当作空
+        function loadCustomRaw() {
+          try { return localStorage.getItem(SOURCES_KEY) || ''; } catch (e) { return ''; }
+        }
+        function loadCustomSources() {
+          try {
+            const arr = JSON.parse(loadCustomRaw() || '[]');
+            return Array.isArray(arr) ? arr.filter(x => x && typeof x === 'object' && (x.name || x.bookSourceName)) : [];
+          } catch (e) { return []; }
+        }
         function saveProfiles(p) {
           try { localStorage.setItem(PROFILES_KEY, JSON.stringify(p)); } catch (e) { /* 存储不可用 */ }
           store.set({ profiles: p });
@@ -247,12 +345,21 @@ window.__ModuleLoader__.load({
           open: false, pinned: false, book: null, chapterIndex: 0, pageIndex: 0,
           style: { ...DEFAULT_STYLE }, pos: null, settingsOpen: false, notice: '',
           profiles: loadProfiles(), profileName: '', // 多套样式配置
+          // 在线找书 / 书架
+          panelView: 'read', books: [], textVersion: 0,
+          searchQuery: '', searching: false, searchResults: [], searchError: '', importing: '', importProgress: '',
+          searchProgress: '', searchStopped: false, searchSourceName: '', searchCursor: 0,
+          editingSource: null, // { index, json }：书源编辑框状态；index>=0 编辑，-1 新增
+          activeSourceId: 'daizhige', customSources: loadCustomSources(),
+          communitySources: [], healthBusy: false, healthMsg: '',
+          sourcesRaw: loadCustomRaw() || JSON.stringify([SAMPLE_SOURCE], null, 2),
         });
         // 点击图标打开；未钉住时鼠标移出阅读区即收起，需重新点击图标才能再次打开。
         // 钉住后只能点工具栏「收起」关闭，移出不会收起。
         // 用短延迟避免鼠标在图标与阅读区之间移动时闪烁；进入阅读区即取消收起。
         let hideTimer = null;
         let dragActive = false; // 正在拖动面板时暂停自动收起
+        let keepOpenOnLeave = false; // 从大弹窗返回阅读区时，忽略紧随其后的一次移出
         function cancelHide() { if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; } }
         function scheduleHide() {
           cancelHide();
@@ -263,10 +370,564 @@ window.__ModuleLoader__.load({
             if (st.open && !st.pinned && !st.settingsOpen && !dragActive) store.set({ open: false, notice: '' });
           }, 200);
         }
-        let fullText = '';
-        let canStoreText = true; // 大文件超过配额后关闭全文持久化，仍保留进度
-        let savedProgress = null; // { name, chapterIndex, pageIndex }
+        // 弹窗「返回」：回到阅读视图并忽略紧随其后的移出（鼠标仍在原弹窗区域）
+        function backToRead() { keepOpenOnLeave = true; store.set({ panelView: 'read' }); }
+        // 弹窗「✕」：真正关闭整个面板，下次点图标重新打开
+        function closePanel() { store.set({ panelView: 'read', open: false }); }
+        let fullText = ''; // 当前在读的正文；持久化在 IndexedDB，localStorage 只存轻量状态
+        let chapterText = ''; // 在线书的当前章正文；按章缓存到 IndexedDB，不整本存
         let anchorEl = null; // 触发图标的 DOM 节点，用于向上定位真实输入框
+
+        // ---- 本地书库：IndexedDB 两个表，meta 放轻量元数据，texts 单独放整本正文 ----
+        let dbPromise = null;
+        function openDb() {
+          if (dbPromise) return dbPromise;
+          dbPromise = new Promise((resolve, reject) => {
+            if (typeof indexedDB === 'undefined') { reject(new Error('当前环境不支持 IndexedDB，无法保存书架')); return; }
+            const req = indexedDB.open(DB_NAME, 1);
+            req.onupgradeneeded = () => {
+              const db = req.result;
+              if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta', { keyPath: 'id' });
+              if (!db.objectStoreNames.contains('texts')) db.createObjectStore('texts', { keyPath: 'id' });
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error || new Error('IndexedDB 打开失败'));
+          });
+          return dbPromise;
+        }
+        function dbRun(storeName, mode, fn) {
+          return openDb().then(db => new Promise((resolve, reject) => {
+            let tx;
+            try { tx = db.transaction(storeName, mode); } catch (e) { reject(e); return; }
+            const os = tx.objectStore(storeName);
+            let req;
+            try { req = fn(os); } catch (e) { reject(e); return; }
+            tx.oncomplete = () => resolve(req ? req.result : undefined);
+            tx.onerror = () => reject(tx.error || new Error('本地书库写入失败'));
+            tx.onabort = () => reject(tx.error || new Error('本地书库操作被中止'));
+          }));
+        }
+        const dbGet = (name, key) => dbRun(name, 'readonly', os => os.get(key));
+        const dbAll = name => dbRun(name, 'readonly', os => os.getAll());
+        const dbPut = (name, value) => dbRun(name, 'readwrite', os => os.put(value));
+        const dbDel = (name, key) => dbRun(name, 'readwrite', os => os.delete(key));
+
+        // 同一本书（同源同地址）重复导入时覆盖，避免书架堆重复条目
+        function bookKey(source, url, title) {
+          const sid = source && source.spec ? 'custom:' + (source.spec.name || source.spec.bookSourceName || 'source') : ((source && source.id) || 'local');
+          const base = url ? sid + '|' + url : 'local|' + title;
+          let hash = 0;
+          for (let i = 0; i < base.length; i++) hash = (hash * 31 + base.charCodeAt(i)) | 0;
+          return 'b' + (hash >>> 0).toString(36);
+        }
+        async function saveBook(entry) {
+          const text = String(entry.text || '');
+          if (text.length > MAX_BOOK_TEXT) throw new Error('正文超过 ' + Math.round(MAX_BOOK_TEXT / 10000) + ' 万字上限，已放弃导入');
+          const id = bookKey(entry.source, entry.url, entry.title);
+          const chapters = detectChapters(text, store.get().style.customRegex);
+          const meta = {
+            id, title: String(entry.title || '未命名').slice(0, 80), author: String(entry.author || ''),
+            source: entry.source || { id: 'local' }, url: entry.url || '',
+            chapters, chars: text.length, updatedAt: Date.now(),
+          };
+          await dbPut('meta', meta);
+          await dbPut('texts', { id, text });
+          await refreshBooks();
+          return meta;
+        }
+        async function refreshBooks() {
+          try {
+            const list = await dbAll('meta');
+            list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+            store.set({ books: list });
+          } catch (e) { store.set({ notice: '读取书架失败：' + ((e && e.message) || e) }); }
+        }
+        async function openBook(id) {
+          try {
+            const meta = await dbGet('meta', id);
+            if (!meta) throw new Error('找不到这本书');
+            const st = store.get();
+            const same = st.book && st.book.id === id;
+            if (meta.online) {
+              const chapters = meta.chapters || [];
+              const idx = same ? Math.min(st.chapterIndex, Math.max(0, chapters.length - 1)) : 0;
+              const cache = await dbGet('texts', id + ':' + idx);
+              fullText = '';
+              chapterText = (cache && cache.text) || '';
+              store.set({
+                book: { id: meta.id, name: meta.title, author: meta.author || '', url: meta.url || '', source: meta.source || null, chapters, length: meta.chars || 0, online: true },
+                chapterIndex: idx, pageIndex: same ? st.pageIndex : 0, panelView: 'read',
+                textVersion: (st.textVersion || 0) + 1,
+              });
+              persist();
+              if (!chapterText) await loadChapter(idx);
+              return;
+            }
+            const rec = await dbGet('texts', id);
+            if (!rec) throw new Error('这本书的正文已不在本地，请重新导入');
+            chapterText = '';
+            fullText = rec.text || '';
+            const chapters = meta.chapters && meta.chapters.length ? meta.chapters : detectChapters(fullText, st.style.customRegex);
+            store.set({
+              book: { id: meta.id, name: meta.title, author: meta.author || '', url: meta.url || '', source: meta.source || null, chapters, length: meta.chars || fullText.length },
+              chapterIndex: same ? Math.min(st.chapterIndex, chapters.length - 1) : 0,
+              pageIndex: same ? st.pageIndex : 0,
+              panelView: 'read',
+              textVersion: (st.textVersion || 0) + 1,
+            });
+            persist();
+          } catch (e) { store.set({ notice: (e && e.message) || '打开失败' }); }
+        }
+        // ---- 下载任务取消 ----
+        // 一本书一个任务；删除书籍时置 cancelled，抓取循环在下一个检查点立刻退出，
+        // 并且把「取消之后才写进去」的缓存一并清掉，避免留下孤儿数据。
+        const downloadJobs = new Map(); // bookId -> { cancelled }
+
+        function startDownload(bookId) {
+          const job = { bookId, cancelled: false };
+          downloadJobs.set(bookId, job);
+          return job;
+        }
+        function endDownload(bookId) {
+          downloadJobs.delete(bookId);
+        }
+        // 返回是否确实取消了一个进行中的任务
+        function cancelDownload(bookId) {
+          const job = downloadJobs.get(bookId);
+          if (!job) return false;
+          job.cancelled = true;
+          downloadJobs.delete(bookId);
+          return true;
+        }
+        const isCancelled = (job) => !!(job && job.cancelled);
+
+        // 在线书：逐章抓取（优先读缓存）合并为全文；onProgress(done,total) 回报进度。
+        // job 取消后立即抛 CancelledError，并清理本次已写入的缓存。
+        async function fetchOnlineText(meta, onProgress, job) {
+          const chapters = meta.chapters || [];
+          const pieces = new Array(chapters.length).fill('');
+          const written = []; // 本次新写入的缓存 key，取消时回滚
+          let done = 0;
+          const report = () => { if (onProgress) onProgress(done, chapters.length); };
+          // 取消检查点：抛出带 cancelled 标记的错误，调用方据此静默收场
+          const throwIfCancelled = () => {
+            if (isCancelled(job)) {
+              const err = new Error('下载已取消');
+              err.cancelled = true;
+              throw err;
+            }
+          };
+          // 1) 先读缓存
+          const missing = [];
+          for (let i = 0; i < chapters.length; i++) {
+            if (i % 20 === 0) throwIfCancelled();
+            const cache = await dbGet('texts', meta.id + ':' + i);
+            if (cache && cache.text) { pieces[i] = cache.text; done++; } else missing.push(i);
+          }
+          report();
+          // 2) 批量抓缺失章节
+          const BATCH = 20;
+          for (let s = 0; s < missing.length; s += BATCH) {
+            throwIfCancelled(); // 每批开头：取消后不再发新请求
+            const idxs = missing.slice(s, s + BATCH);
+            const urls = idxs.map(i => chapters[i].url);
+            let got = null;
+            try { got = (await hostCall('contents', { source: meta.source, urls })).texts || null; } catch { got = null; }
+            for (const i of idxs) {
+              throwIfCancelled(); // 逐章：取消后立即停
+              let one = got && got[chapters[i].url];
+              if (!one) {
+                // 批量没拿到，退回单章
+                try {
+                  const data = await hostCall('content', { source: meta.source, url: chapters[i].url });
+                  one = data.text || '';
+                } catch { one = ''; }
+              }
+              one = normalizeText(one || '');
+              if (one) {
+                pieces[i] = one;
+                await dbPut('texts', { id: meta.id + ':' + i, text: one });
+                written.push(meta.id + ':' + i);
+              }
+              done++;
+              report();
+            }
+          }
+          // 3) 缺失章节保留章节标题占位，方便用户看出哪里没抓到
+          for (let i = 0; i < chapters.length; i++) {
+            if (!pieces[i]) pieces[i] = '【' + (chapters[i].title || ('第' + (i + 1) + '章')) + ' 抓取失败，可在书架点 💾 重试】';
+          }
+          return pieces.join('\n\n');
+        }
+
+        // 取消下载并清理：删掉 bookId 的所有章节缓存，不留孤儿数据
+        async function purgeBookCache(bookId, chapterCount) {
+          try { await dbDel('texts', bookId); } catch (e) { /* 忽略 */ }
+          const n = Number(chapterCount) || 0;
+          for (let i = 0; i < n; i++) {
+            try { await dbDel('texts', bookId + ':' + i); } catch (e) { /* 忽略 */ }
+          }
+        }
+        // 浏览器 Blob 下载 txt
+        function triggerTxtDownload(text, title) {
+          const safe = String(title || 'book').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60);
+          const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url; a.download = safe + '.txt';
+          document.body.appendChild(a); a.click(); document.body.removeChild(a);
+          setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) { /* 忽略 */ } }, 5000);
+          return safe;
+        }
+        async function exportBook(id, title) {
+          const meta = await dbGet('meta', id).catch(() => null);
+          const job = startDownload(id);
+          try {
+            let text = '';
+            if (meta && meta.online) {
+              text = await fetchOnlineText(meta, (done, total) => store.set({ importProgress: done + '/' + total }), job);
+              if (!text) throw new Error('没有可下载的章节正文');
+            } else {
+              const rec = await dbGet('texts', id);
+              if (!rec || !rec.text) throw new Error('本地没有这本书的正文');
+              text = rec.text;
+            }
+            // 抓取期间被取消：不再生成 txt
+            if (isCancelled(job)) return;
+            const safe = triggerTxtDownload(text, title);
+            store.set({ importing: '', importProgress: '', notice: t('downloadedOk', { name: safe }) });
+          } catch (e) {
+            if (e && e.cancelled) return; // 用户主动取消，静默
+            store.set({ notice: t('downloadFailed', { msg: (e && e.message) || e }) });
+          } finally {
+            endDownload(id);
+            store.set({ importProgress: '' });
+          }
+        }
+        async function removeBook(id) {
+          const st = store.get();
+          const meta = st.books.find(b => b.id === id);
+          if (typeof window !== 'undefined' && window.confirm && !window.confirm(t('confirmDeleteBook', { title: (meta && meta.title) || '这本书' }))) return;
+          // 先叫停下载任务：正在进行的抓取会在下一个检查点退出，不再往库里写
+          const wasDownloading = cancelDownload(id);
+          try {
+            await dbDel('meta', id);
+            await dbDel('texts', id);
+            // 章节缓存可能数量很多，逐条删；若删书时仍在下载，最后再清一次兜底
+            const count = meta && meta.online && meta.chapters ? meta.chapters.length : 0;
+            for (let i = 0; i < count; i++) await dbDel('texts', id + ':' + i);
+            if (st.book && st.book.id === id) {
+              fullText = '';
+              store.set({ book: null, chapterIndex: 0, pageIndex: 0, panelView: 'shelf', textVersion: (st.textVersion || 0) + 1 });
+              persist();
+            }
+            await refreshBooks();
+            // 清掉可能残留的进度显示
+            store.set({ notice: wasDownloading ? t('deletedDownloadStopped') : t('deletedOne'), importProgress: '', importing: '' });
+            // 被取消的任务可能在删除之后才处理完手上那一章，稍后再清一次残留缓存
+            if (wasDownloading) {
+              setTimeout(() => { purgeBookCache(id, count).catch(() => {}); }, 1500);
+            }
+          } catch (e) { store.set({ notice: t('deleteFailed', { msg: (e && e.message) || e }) }); }
+        }
+
+        // ---- 在线找书：全部走宿主同源路由，浏览器不直接跨域抓站点 ----
+        async function hostCall(path, payload) {
+          let res;
+          try {
+            res = await fetch('/api/dsh-novel-reader/' + path, {
+              method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
+            });
+          } catch (e) { throw new Error(tr('serverUnreachable')); }
+          let data = null;
+          try { data = await res.json(); } catch (e) { data = null; }
+          if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || ('请求失败：HTTP ' + res.status));
+          return data;
+        }
+        // 被用户删除的社区书源 id（持久化，重启后仍过滤）
+        function loadHiddenSources() {
+          try {
+            const arr = JSON.parse(localStorage.getItem(HIDDEN_KEY) || '[]');
+            return Array.isArray(arr) ? arr.map(String) : [];
+          } catch (e) { return []; }
+        }
+
+        // 拉取社区书源清单（只含元数据，规则在宿主侧）
+        async function loadCommunitySources() {
+          try {
+            const data = await hostCall('sources', {});
+            const hidden = new Set(loadHiddenSources());
+            const list = (data.community || []).filter((x) => !hidden.has(x.id));
+            store.set({ communitySources: list });
+          } catch (e) { /* 宿主未就绪时忽略，内置源仍可用 */ }
+        }
+
+        // 书源体检：对社区源跑一次「搜索→目录→正文」，回写健康状态
+        async function runHealth(ids) {
+          const st = store.get();
+          if (st.healthBusy) return;
+          const targets = ids && ids.length ? ids : (st.communitySources || []).map((x) => x.id);
+          if (!targets.length) return;
+          store.set({ healthBusy: true, healthMsg: t('healthProgress', { done: 0, total: targets.length }) });
+          const map = new Map();
+          // 分批，每批 8 个，避免一次请求太久
+          for (let i = 0; i < targets.length; i += 8) {
+            const batch = targets.slice(i, i + 8);
+            try {
+              const data = await hostCall('health', { ids: batch, query: '剑来' });
+              for (const r of data.items || []) map.set(r.id, r);
+            } catch (e) { /* 单批失败不影响其它 */ }
+            store.set({ healthMsg: t('healthProgress', { done: Math.min(i + 8, targets.length), total: targets.length }) });
+          }
+          const merged = (store.get().communitySources || []).map((x) => {
+            const r = map.get(x.id);
+            if (!r) return x;
+            return { ...x, status: r.status, enabled: r.status === 'ok', stats: { search: r.search, chapters: r.chapters, contentLen: r.contentLen } };
+          });
+          store.set({ communitySources: merged, healthBusy: false, healthMsg: '', notice: t('healthDone', { ok: merged.filter((x) => x.status === 'ok').length, total: merged.length }) });
+        }
+
+        function currentSource() {
+          const st = store.get();
+          const active = st.activeSourceId || 'daizhige';
+          // 先按名称找自定义 / 阅读3 书源
+          const spec = (st.customSources || []).find(x => (x.name || x.bookSourceName) === active);
+          if (spec) return { spec };
+          // 再按 id 找内置源或社区源（两者都是 { id } 形态，宿主侧负责解析）
+          if (BUILTIN_SOURCES.some(x => x.id === active)) return { id: active };
+          if ((st.communitySources || []).some(x => x.id === active)) return { id: active };
+          return { id: 'daizhige' };
+        }
+        // ---- 自动多源搜索 ----
+        // 不要求用户选源：按「内置 → 社区验证 → 社区候选 → 自定义」的顺序逐个试，
+        // 找到结果就停下来让用户看；用户可以点「继续搜索」换下一个源再找，或点「停止」。
+        let searchCursor = 0;      // 下次从第几个源开始
+        let searchAbort = null;    // 当前搜索的取消令牌
+
+        /** 按可用性排出搜索顺序：状态 ok 的优先，其次内置，最后未验证。 */
+        function searchOrder() {
+          const st = store.get();
+          const list = [];
+          // 内置源排最前（合规且稳定）
+          for (const b of BUILTIN_SOURCES) list.push({ id: b.id, name: b.name, rank: 0 });
+          // 社区源：ok(1) → partial(2) → unknown(3)
+          const rankOf = (s2) => s2 === 'ok' ? 1 : (s2 === 'partial' ? 2 : 3);
+          const community = (st.communitySources || [])
+            .filter((x) => x.enabled !== false)
+            .slice()
+            .sort((a, b) => rankOf(a.status) - rankOf(b.status));
+          for (const c of community) list.push({ id: c.id, name: c.name, rank: rankOf(c.status) });
+          // 自定义书源（按名称引用）
+          for (const cs of st.customSources || []) list.push({ id: cs.name || cs.bookSourceName, name: cs.name || cs.bookSourceName, rank: 2 });
+          return list;
+        }
+
+        /** 从 cursor 开始逐个源搜索，直到出结果或全部试完。 */
+        async function runSearch(continueMode) {
+          const st = store.get();
+          const query = String(st.searchQuery || '').trim();
+          if (!query) return;
+          if (st.searching) return;
+          if (!continueMode) { searchCursor = 0; store.set({ searchResults: [], searchError: '' }); }
+          const order = searchOrder();
+          if (!order.length) { store.set({ searchError: t('noSources') }); return; }
+          if (searchCursor >= order.length) { searchCursor = 0; }
+
+          const token = { cancelled: false };
+          searchAbort = token;
+          store.set({ searching: true, searchError: '', searchProgress: '', searchStopped: false });
+          const tried = [];
+          try {
+            while (searchCursor < order.length) {
+              if (token.cancelled) { store.set({ searching: false, searchStopped: true, searchProgress: '' }); return; }
+              const src = order[searchCursor];
+              store.set({ searchProgress: t('searchProgress', { name: src.name, i: searchCursor + 1, n: order.length }) });
+              try {
+                const data = await hostCall('search', { source: { id: src.id }, query, page: 0 });
+                const items = data.items || [];
+                if (items.length) {
+                  // 给每条结果打上来源标记，导入时才知道该用哪个书源
+                  const tagged = items.map((it) => ({ ...it, _srcId: src.id, _srcName: src.name }));
+                  store.set({ searchResults: tagged, searching: false, searchProgress: '', searchSourceName: src.name });
+                  searchCursor += 1; // 下次「继续搜索」从这个源之后开始
+                  return;
+                }
+                tried.push(src.name);
+              } catch (e) {
+                tried.push(src.name); // 抛错也算试过，继续下一个
+              }
+              searchCursor += 1;
+            }
+            // 全部试完都没有
+            store.set({
+              searching: false, searchProgress: '', searchCursor,
+              searchError: t('searchAllFailed', { n: order.length, q: query }),
+            });
+          } finally {
+            if (searchAbort === token) searchAbort = null;
+            store.set({ searching: false, searchProgress: '' });
+          }
+        }
+
+        /** 停止当前搜索。 */
+        function stopSearch() {
+          if (searchAbort) searchAbort.cancelled = true;
+          store.set({ searching: false, searchProgress: '', searchStopped: true });
+        }
+        async function importSearchItem(item) {
+          if (store.get().importing) return;
+          store.set({ importing: item.url, searchError: '' });
+          try {
+            // 优先用这条结果实际的来源（自动搜索时可能来自任意一个源）
+            const source = item && item._srcId ? { id: item._srcId } : currentSource();
+            const spec = source.spec;
+            // 阅读3 书源，以及维基文库这类按章组织结构的内置源，都走在线阅读
+            const isOnline = (!!(spec && (spec.bookSourceName || spec.bookSourceUrl) && spec.ruleToc))
+              || source.id === 'wikisource'
+              || String(source.id || '').startsWith('src:');
+            if (isOnline) {
+              const toc = await hostCall('chapters', { source, url: item.url, hint: { title: item.title, author: item.author } });
+              const chapters = (toc.chapters || []).map(c => ({ title: c.title, url: c.url, start: 0, end: 0 }));
+              if (!chapters.length) throw new Error('这本书没有可在线阅读的章节');
+              const id = bookKey(source, item.url, item.title);
+              const meta = {
+                id, title: toc.title || item.title, author: toc.author || item.author || '',
+                source, url: item.url, chapters, chars: 0, online: true, updatedAt: Date.now(),
+              };
+              await dbPut('meta', meta);
+              await refreshBooks();
+              await openBook(id);
+              // 在线书：点导入即抓取所有章节并下载 txt 到本地（逐章缓存，可断点续抓）
+              store.set({ panelView: 'read', notice: t('fetchingAll') });
+              const job = startDownload(id);
+              try {
+                const full = await fetchOnlineText(meta, (done, total) => store.set({ importProgress: done + '/' + total }), job);
+                // 抓取过程中用户删了这本书：什么都别做
+                if (isCancelled(job)) return;
+                if (full) {
+                  const safe = triggerTxtDownload(full, meta.title);
+                  store.set({ notice: t('importedAndDownloaded', { name: safe }) });
+                }
+              } catch (dlErr) {
+                if (dlErr && dlErr.cancelled) return; // 用户主动取消，静默收场
+                store.set({ notice: t('importDownloadFailed', { msg: (dlErr && dlErr.message) || dlErr }) });
+              } finally {
+                endDownload(id);
+                store.set({ importing: '', importProgress: '' });
+              }
+              return;
+            }
+            const data = await hostCall('book', { source, url: item.url });
+            const text = normalizeText(data.text || '');
+            if (text.length < 50) throw new Error('正文过短，放弃导入');
+            const meta = await saveBook({
+              title: data.title || item.title, author: data.author || '',
+              source, url: item.url, text,
+            });
+            await openBook(meta.id);
+            store.set({ importing: '', panelView: 'read', notice: t('bookImported', { title: meta.title }) + (data.truncated ? tr('bookTruncated') : '') });
+          } catch (e) { store.set({ importing: '', searchError: (e && e.message) || '导入失败' }); }
+        }
+        // 在线书：按需抓取单章正文并缓存；失败只提示不阻塞阅读
+        async function loadChapter(index) {
+          const st = store.get();
+          const book = st.book;
+          if (!book || !book.online || !book.chapters[index]) return;
+          if (index !== st.chapterIndex) return;
+          const key = book.id + ':' + index;
+          try {
+            const cache = await dbGet('texts', key);
+            if (cache && cache.text) {
+              if (index === store.get().chapterIndex) { chapterText = cache.text; store.set({ textVersion: (store.get().textVersion || 0) + 1 }); }
+              return;
+            }
+            const data = await hostCall('content', { source: book.source, url: book.chapters[index].url });
+            const text = normalizeText(data.text || '');
+            await dbPut('texts', { id: key, text });
+            if (index === store.get().chapterIndex) {
+              chapterText = text;
+              store.set({ textVersion: (store.get().textVersion || 0) + 1, notice: '' });
+            }
+          } catch (e) {
+            if (index === store.get().chapterIndex) store.set({ notice: '章节加载失败：' + ((e && e.message) || e) });
+          }
+        }
+
+        // ---- 自定义书源的增 / 改 / 删 ----
+        /** 校验一条书源，返回规范化对象；不合法抛中文错误。 */
+        function normalizeSource(spec) {
+          if (!spec || typeof spec !== 'object' || Array.isArray(spec)) throw new Error('书源必须是一个 JSON 对象');
+          const isLegado = !!(spec.bookSourceName || spec.bookSourceUrl) && !!(spec.ruleSearch || spec.ruleToc || spec.ruleContent);
+          const isSpec = !!(spec.name && spec.search && spec.search.url && spec.search.item && spec.book && spec.book.content);
+          if (!isLegado && !isSpec) throw new Error('需为自定义书源 JSON 或阅读3（Legado）书源 JSON');
+          if (isLegado) {
+            // 提前挡掉本插件跑不了的规则，避免保存后才在搜索时失败
+            const rules = [spec.searchUrl, spec.ruleSearch, spec.ruleToc, spec.ruleContent]
+              .map((x) => (typeof x === 'string' ? x : JSON.stringify(x || {}))).join(' ');
+            if (/@js:|<js|java\.|webJs/.test(rules)) throw new Error('这个书源用了 JS 规则（@js:/<js>/java.*），当前版本不支持');
+            if (/@xpath:|^\s*\/\//m.test(String(spec.ruleToc && spec.ruleToc.chapterList || ''))) throw new Error('这个书源用了 XPath 规则，当前版本不支持');
+          }
+          return spec;
+        }
+
+        function persistCustomSources(list) {
+          localStorage.setItem(SOURCES_KEY, JSON.stringify(list));
+          store.set({ customSources: list });
+        }
+
+        /** 保存编辑框里的书源（新增或覆盖）。支持粘贴单个对象或数组。 */
+        function saveSourceInEditor() {
+          const editing = store.get().editingSource;
+          if (!editing) return;
+          try {
+            const raw = String(editing.json || '').trim();
+            if (!raw) throw new Error('内容为空');
+            let parsed = JSON.parse(raw);
+            if (!Array.isArray(parsed)) parsed = [parsed];
+            const list = (store.get().customSources || []).slice();
+            if (editing.index >= 0) {
+              // 编辑模式：只替换这一条（数组只取第一条）
+              list[editing.index] = normalizeSource(parsed[0]);
+            } else {
+              // 新增模式：追加（支持一次粘数组）
+              for (const one of parsed) list.push(normalizeSource(one));
+            }
+            persistCustomSources(list);
+            store.set({ editingSource: null, notice: t('sourceSaved', { n: list.length }) });
+          } catch (e) {
+            store.set({ notice: t('sourceSaveFailed', { msg: (e && e.message) || e }) });
+          }
+        }
+
+        /** 删除第 index 个自定义书源。 */
+        function removeSource(index) {
+          const list = (store.get().customSources || []).slice();
+          if (index < 0 || index >= list.length) return;
+          const name = list[index].bookSourceName || list[index].name || ('书源 ' + (index + 1));
+          if (typeof window !== 'undefined' && window.confirm && !window.confirm(t('confirmDeleteSource', { name }))) return;
+          list.splice(index, 1);
+          persistCustomSources(list);
+          store.set({ notice: t('sourceDeleted', { name }) });
+        }
+
+        /** 启用 / 停用社区书源（停用后自动搜索会跳过）。 */
+        function toggleCommunitySource(id) {
+          const list = (store.get().communitySources || []).map((x) => x.id === id ? { ...x, enabled: x.enabled === false } : x);
+          store.set({ communitySources: list });
+        }
+
+        /** 从本地隐藏一个社区书源（不删内置数据，只是标记 hidden 并重启后仍生效需持久化）。 */
+        function removeCommunitySource(id) {
+          const st2 = store.get();
+          const target = (st2.communitySources || []).find((x) => x.id === id);
+          if (!target) return;
+          if (typeof window !== 'undefined' && window.confirm && !window.confirm(t('confirmDeleteCommunity', { name: target.name }))) return;
+          const hidden = new Set(loadHiddenSources());
+          hidden.add(id);
+          try { localStorage.setItem(HIDDEN_KEY, JSON.stringify([...hidden])); } catch (e) { /* 忽略 */ }
+          const list = (st2.communitySources || []).filter((x) => x.id !== id);
+          store.set({ communitySources: list, notice: t('sourceDeleted', { name: target.name }) });
+        }
 
         // 从图标向上找到真实编辑器，再读取它的矩形与计算样式（配色/字体/圆角）
         function findEditorInfo() {
@@ -337,37 +998,47 @@ window.__ModuleLoader__.load({
           };
         }
 
-        // 翻页只写轻量状态；全文单独、按需写入
+        // 翻页只写轻量状态；正文放 IndexedDB，localStorage 只留书号和进度
         function persist() {
           const s = store.get();
           const base = {
             style: s.style, pos: s.pos, pinned: s.pinned,
-            book: s.book ? { name: s.book.name, chapters: s.book.chapters, length: s.book.length } : null,
+            bookId: s.book ? s.book.id : null,
             chapterIndex: s.chapterIndex, pageIndex: s.pageIndex,
           };
           try { localStorage.setItem(STORE_KEY, JSON.stringify(base)); } catch (e) { /* 存储不可用 */ }
         }
-        function persistText() {
-          if (!canStoreText) return;
-          try { localStorage.setItem(TEXT_KEY, fullText); }
-          catch (e) { canStoreText = false; try { localStorage.removeItem(TEXT_KEY); } catch (e2) {} }
-        }
-        try {
-          const raw = localStorage.getItem(STORE_KEY);
-          if (raw) {
-            const d = JSON.parse(raw);
-            const stored = localStorage.getItem(TEXT_KEY) || (typeof d.text === 'string' ? d.text : '');
-            fullText = stored ? normalizeText(stored) : ''; // 旧数据也套用统一排版
-            savedProgress = d.book ? { name: d.book.name, chapterIndex: d.chapterIndex || 0, pageIndex: d.pageIndex || 0 } : null;
-            store.set({
-              book: d.book || null,
-              style: { ...DEFAULT_STYLE, ...(d.style || {}) },
-              pos: null, // 不使用旧位置，每次打开都重新贴合输入框，避免框跑偏超出范围
-              pinned: !!d.pinned,
-              chapterIndex: d.chapterIndex || 0, pageIndex: d.pageIndex || 0,
-            });
+        // 启动：恢复样式与上次在读的书；旧版把整本正文塞 localStorage 的数据顺带迁移进书库
+        async function hydrate() {
+          let saved = null;
+          try { const raw = localStorage.getItem(STORE_KEY); if (raw) saved = JSON.parse(raw); } catch (e) { saved = null; }
+          if (saved && saved.style) store.set({ style: { ...DEFAULT_STYLE, ...saved.style }, pos: null, pinned: !!saved.pinned });
+          try { await refreshBooks(); } catch (e) { /* 书库不可用时仍可继续导入 */ }
+          try { await loadCommunitySources(); } catch (e) { /* 社区源不可用时忽略 */ }
+          let activeId = (saved && saved.bookId) || null;
+          if (!activeId) {
+            try { activeId = await migrateLegacy(saved); } catch (e) { activeId = null; }
           }
-        } catch (e) { /* 忽略损坏的本地数据 */ }
+          const books = store.get().books || [];
+          if (!activeId && books.length) activeId = books[0].id;
+          if (!activeId) return;
+          await openBook(activeId);
+          if (saved && saved.bookId === activeId) {
+            const chapters = (store.get().book && store.get().book.chapters) || [];
+            store.set({ chapterIndex: Math.min(saved.chapterIndex || 0, Math.max(0, chapters.length - 1)), pageIndex: saved.pageIndex || 0 });
+          }
+        }
+        async function migrateLegacy(saved) {
+          let text = '';
+          try { text = localStorage.getItem(TEXT_KEY) || ''; } catch (e) { return null; }
+          if (!text) return null;
+          const meta = await saveBook({
+            title: (saved && saved.book && saved.book.name) || '本地导入', author: '',
+            source: { id: 'local' }, url: '', text: normalizeText(text),
+          });
+          try { localStorage.removeItem(TEXT_KEY); } catch (e) { /* 忽略 */ }
+          return meta.id;
+        }
 
         // 读取文件：显式按钮 / 拖放共用
         async function readFile(file) {
@@ -386,19 +1057,12 @@ window.__ModuleLoader__.load({
                 catch (err2) { throw new Error(tr('decodeError')); }
               }
             }
-            fullText = normalizeText(text); // 统一排版：不沿用原 txt 的缩进与硬换行
-            const chapters = detectChapters(fullText, store.get().style.customRegex);
-            let ci = 0, pi = 0;
-            if (savedProgress && savedProgress.name === file.name) {
-              ci = Math.min(savedProgress.chapterIndex, chapters.length - 1); pi = savedProgress.pageIndex;
-            }
-            store.set({
-              book: { name: file.name, chapters, length: text.length },
-              chapterIndex: ci, pageIndex: pi,
-              notice: t('imported', { name: file.name, chapters: chapters.length }),
-            });
-            persistText();
-            persist();
+            const normalized = normalizeText(text); // 统一排版：不沿用原 txt 的缩进与硬换行
+            const title = file.name.replace(/\.txt$/i, '');
+            const meta = await saveBook({ title, author: '', source: { id: 'local' }, url: '', text: normalized });
+            store.set({ notice: t('imported', { name: title, chapters: meta.chapters.length }) });
+            await openBook(meta.id);
+            store.set({ panelView: 'read' });
           } catch (err) {
             store.set({ notice: (err && err.message) || tr('importFailed') });
           }
@@ -440,6 +1104,23 @@ window.__ModuleLoader__.load({
           const resizeRef = useRef(null); // 边缘缩放：起始鼠标位置 / 起始宽高 / 方向
           const [resizing, setResizing] = useState(false);
           const [chapterMenuOpen, setChapterMenuOpen] = useState(false); // 章节下拉菜单开合
+          // 章节弹层：脱离面板容器渲染（fixed），避免被面板的 overflow:hidden 裁剪
+          const chapterBtnRef = useRef(null); // 章节按钮，用于测量弹层位置
+          const chapterMenuRef = useRef(null); // 章节列表，用于打开时滚动到当前章
+          const [chapterMenuRect, setChapterMenuRect] = useState(null); // 弹层定位（fixed 坐标系）
+
+          // 在线书：进入某章时按需抓取正文（已缓存则直接读）
+          useEffect(() => {
+            if (s.open && s.book && s.book.online && s.panelView === 'read') loadChapter(s.chapterIndex);
+          }, [s.open, s.book && s.book.id, s.chapterIndex, s.panelView]);
+
+          // 打开章节菜单时滚动到当前章，让用户先看到正在读的位置
+          useEffect(() => {
+            const el = chapterMenuRef.current;
+            if (!chapterMenuOpen || !el) return;
+            const row = el.children && el.children[s.chapterIndex];
+            if (row) el.scrollTop = Math.max(0, row.offsetTop - el.clientHeight / 2 + row.offsetHeight / 2);
+          }, [chapterMenuOpen]);
 
           // 读取真实输入框的矩形与配色，作为覆盖层的默认样式
           useEffect(() => {
@@ -515,8 +1196,9 @@ window.__ModuleLoader__.load({
 
           const chapter = s.book && s.book.chapters[s.chapterIndex] || null;
           const pages = useMemo(
-            () => chapter ? layoutPages(fullText.slice(chapter.start, chapter.end), eff) : [],
-            [chapter && chapter.start, chapter && chapter.end, eff.width, eff.height, eff.fontSize, eff.lineHeight, fullText]
+            () => chapter ? layoutPages(s.book.online ? chapterText : fullText.slice(chapter.start, chapter.end), eff) : [],
+            // fullText/chapterText 是模块内变量，靠 textVersion 触发重算（换书/异步载入正文时递增）
+            [chapter && chapter.start, chapter && chapter.end, eff.width, eff.height, eff.fontSize, eff.lineHeight, s.textVersion]
           );
           const pageCount = pages.length;
           const pageIndex = Math.min(s.pageIndex, Math.max(0, pageCount - 1));
@@ -532,7 +1214,26 @@ window.__ModuleLoader__.load({
             if (!s.book) return;
             const next = s.chapterIndex + delta;
             if (next < 0 || next >= s.book.chapters.length) return;
-            store.set({ chapterIndex: next, pageIndex: 0 }); persist();
+            if (s.book.online) { chapterText = ''; store.set({ chapterIndex: next, pageIndex: 0, textVersion: (s.textVersion || 0) + 1 }); }
+            else store.set({ chapterIndex: next, pageIndex: 0 });
+            persist();
+          }
+          // 打开/关闭章节弹层：打开时量出按钮位置，弹层固定在按钮上方（不受面板裁剪）
+          function toggleChapterMenu() {
+            if (!s.book) return;
+            if (chapterMenuOpen) { setChapterMenuOpen(false); return; }
+            const btn = chapterBtnRef.current;
+            if (btn) {
+              const r = btn.getBoundingClientRect();
+              const width = Math.max(r.width, 200);
+              setChapterMenuRect({
+                left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)),
+                bottom: window.innerHeight - r.top + 4, // 贴按钮上沿向上展开
+                width,
+                maxHeight: Math.min(280, Math.max(120, r.top - 12)), // 约十章高度，且不超出屏幕顶部
+              });
+            }
+            setChapterMenuOpen(true);
           }
           // 开始边缘缩放：记录初始宽高与鼠标位置、当前面板左上角
           function startResize(e, dir) {
@@ -552,15 +1253,18 @@ window.__ModuleLoader__.load({
 
           if (!s.open) return null;
           const isSettings = !!s.settingsOpen;
+          // 书架/找书/书源：不再挤在输入框大小里，改用与设置面板一样的大面板弹窗
+          const isPopup = s.panelView !== 'read';
+          const isLarge = isSettings || isPopup; // 两种「大面板」共用 peff 尺寸与配色
           // 设置面板配色直接取自 peff（与阅读区 eff 完全独立），改一边不影响另一边。
           const panelBg = peff.bg;
           const panelColor = peff.color;
           // 阅读区渲染背景：在基础背景色上叠加透明度（跟随开关/取色器仍用 eff.bg 原值，不受影响）
           const readerBg = withOpacity(eff.bg, st.bgOpacity);
           // 设置模式用 peff 尺寸（可自定义），超出滚动；阅读模式用 eff 精确贴合输入框尺寸
-          const panelW = isSettings ? peff.width : eff.width;
-          const panelH = isSettings ? peff.height : eff.height;
-          const panelTop = isSettings && typeof window !== 'undefined'
+          const panelW = isLarge ? peff.width : eff.width;
+          const panelH = isLarge ? peff.height : eff.height;
+          const panelTop = isLarge && typeof window !== 'undefined'
             ? Math.max(8, Math.min(eff.y, window.innerHeight - panelH - 20)) : eff.y;
           // 边框样式：设置面板与阅读区各自独立（圆角/显示开关分开存），默认都跟随输入框。
           // 边框颜色源随模式取对应背景所属元素，避免串色。必须在 wrapStyle 之前定义，避免 TDZ。
@@ -571,19 +1275,19 @@ window.__ModuleLoader__.load({
           }
           const readerBorder = borderOf(st.radiusValue, st.borderVisible, { radius: eff.radius, border: eff.border });
           const panelBorder = borderOf(st.panelRadiusValue, st.panelBorderVisible, { radius: eff.radius, border: eff.border });
-          const borderOn = isSettings ? (st.panelBorderVisible !== false) : (st.borderVisible !== false);
-          const finalRadius = isSettings ? panelBorder.radius : readerBorder.radius;
-          const finalBorder = isSettings ? panelBorder.border : readerBorder.border;
-          // 当前模式的字体/字号/行距：设置面板用 peff，阅读区用 eff
-          const curFont = isSettings ? peff.fontFamily : eff.fontFamily;
-          const curFontSize = isSettings ? peff.fontSize : eff.fontSize;
+          const borderOn = isLarge ? (st.panelBorderVisible !== false) : (st.borderVisible !== false);
+          const finalRadius = isLarge ? panelBorder.radius : readerBorder.radius;
+          const finalBorder = isLarge ? panelBorder.border : readerBorder.border;
+          // 当前模式的字体/字号/行距：大面板用 peff，阅读区用 eff
+          const curFont = isLarge ? peff.fontFamily : eff.fontFamily;
+          const curFontSize = isLarge ? peff.fontSize : eff.fontSize;
           const wrapStyle = {
             position: 'fixed', left: eff.x, top: panelTop, width: panelW, height: panelH,
             // border-box：让宽高包含边框与内边距，精确覆盖输入框而不多出像素
             boxSizing: 'border-box',
             zIndex: 100000, display: 'flex', flexDirection: 'column', overflow: 'hidden',
-            background: isSettings ? panelBg : readerBg,
-            color: isSettings ? panelColor : eff.color,
+            background: isLarge ? panelBg : readerBg,
+            color: isLarge ? panelColor : eff.color,
             fontFamily: curFont, fontSize: curFontSize,
             border: finalBorder, borderRadius: finalRadius,
             boxShadow: eff.shadow || undefined,
@@ -630,6 +1334,214 @@ window.__ModuleLoader__.load({
             background: 'transparent', color: 'inherit', fontSize: 12, padding: '2px 4px',
           };
 
+          // ---- 三个视图：找书 / 书架 / 书源，都复用同一块面板，用 panelView 切换 ----
+          const smallBtn = {
+            border: '1px solid rgba(120,140,170,0.4)', borderRadius: 5, background: 'transparent',
+            color: 'inherit', fontSize: 12, padding: '2px 8px', cursor: 'pointer', whiteSpace: 'nowrap',
+          };
+          const fieldStyle = {
+            border: '1px solid rgba(120,140,170,0.45)', borderRadius: 6, background: 'transparent',
+            color: 'inherit', fontSize: 12, padding: '3px 8px', minWidth: 0,
+          };
+          const viewStyle = { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 12px', fontSize: 12, color: 'inherit' };
+          const viewHeader = { display: 'flex', alignItems: 'center', gap: 6 };
+          const rowStyle = { display: 'flex', alignItems: 'center', gap: 8, padding: '5px 0', borderBottom: '1px solid rgba(120,140,170,0.18)' };
+          const lineStyle = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
+          const noticeStyle = { fontSize: 11, opacity: 0.85, padding: '2px 0', cursor: 'pointer', flexShrink: 0 };
+
+          function readView() {
+            const hint = !s.book ? tr('importHint') : (s.book.online ? (!chapterText ? t('loadingChapter') : null) : (!fullText ? tr('reopenHint') : null));
+            const hintBtn = s.book && s.book.online && !chapterText
+              ? h('button', { type: 'button', onClick: () => loadChapter(s.chapterIndex), style: smallBtn }, t('reloadChapter'))
+              : (s.book && !s.book.online && !fullText
+                ? h('button', { type: 'button', onClick: () => fileRef.current && fileRef.current.click(), style: smallBtn }, tr('import'))
+                : null);
+            return h('div', {
+              onClick: onReadClick, onDragOver: e => e.preventDefault(), onDrop: onDrop,
+              style: { position: 'relative', flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', padding: '2px 14px' },
+            },
+              s.notice || s.importProgress ? h('div', { style: noticeStyle, onClick: () => store.set({ notice: '', importProgress: '' }) }, (s.importProgress ? '[' + s.importProgress + '] ' : '') + (s.notice || '')) : null,
+              h('div', { style: { flex: 1, minHeight: 0, overflow: 'hidden', fontSize: eff.fontSize, lineHeight: eff.lineHeight, cursor: 'pointer' } },
+                hint
+                  ? h('div', null,
+                      h('div', { style: { opacity: 0.7, fontSize: 13, lineHeight: 1.8 } }, hint),
+                      hintBtn)
+                  : h('div', { style: { whiteSpace: 'pre-wrap', wordBreak: 'break-word', userSelect: 'text' } }, pageText)),
+              h('div', { style: { position: 'absolute', left: 0, top: 0, bottom: 0, width: '28%', display: 'flex', alignItems: 'center', pointerEvents: 'none' } },
+                h('span', { style: { opacity: 0.15, fontSize: 22, paddingLeft: 4 } }, tr('prevPage'))),
+              h('div', { style: { position: 'absolute', right: 0, top: 0, bottom: 0, width: '28%', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', pointerEvents: 'none' } },
+                h('span', { style: { opacity: 0.15, fontSize: 22, paddingRight: 4 } }, tr('nextPage'))),
+              // 边缘缩放手柄：右边缘调宽、下边缘调高、右下角同时调
+              h('div', { title: tr('resizeHint'), onMouseDown: e => startResize(e, 'e'), onClick: e => e.stopPropagation(), style: { position: 'absolute', right: 0, top: 10, bottom: 10, width: 6, cursor: 'ew-resize', zIndex: 4 } }),
+              h('div', { title: tr('resizeHint'), onMouseDown: e => startResize(e, 's'), onClick: e => e.stopPropagation(), style: { position: 'absolute', bottom: 0, left: 10, right: 10, height: 6, cursor: 'ns-resize', zIndex: 4 } }),
+              h('div', { title: tr('resizeHint'), onMouseDown: e => startResize(e, 'se'), onClick: e => e.stopPropagation(), style: { position: 'absolute', right: 0, bottom: 0, width: 16, height: 16, cursor: 'nwse-resize', zIndex: 5 } })
+            );
+          }
+
+          function searchView() {
+            const rows = s.searchResults || [];
+            return h('div', { style: viewStyle },
+              h('div', { style: viewHeader },
+                toolBtn('← ' + tr('back'), backToRead),
+                h('span', { style: { flex: 1, fontWeight: 600 } }, tr('searchTitle')),
+                toolBtn(tr('manageSources'), () => store.set({ panelView: 'sources' })),
+                toolBtn(s.healthBusy ? (s.healthMsg || t('healthBusy')) : t('healthRun'), () => runHealth(), s.healthBusy),
+                toolBtn('✕', closePanel)
+              ),
+              // 不选源：自动按可用书源顺序找
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
+                h('input', {
+                  type: 'text', value: s.searchQuery, placeholder: tr('searchPlaceholder'),
+                  onChange: e => store.set({ searchQuery: e.target.value }),
+                  onKeyDown: e => { if (e.key === 'Enter') runSearch(false); },
+                  style: { ...fieldStyle, flex: 1 },
+                }),
+                s.searching
+                  ? h('button', { type: 'button', onClick: stopSearch, style: { ...smallBtn, color: '#c0392b', fontWeight: 600 } }, t('stopLabel'))
+                  : h('button', { type: 'button', onClick: () => runSearch(false), style: { ...smallBtn, fontWeight: 600 } }, tr('searchButton'))
+              ),
+              // 结果来自哪个源 + 继续换下一个源再搜
+              (!s.searching && rows.length > 0)
+                ? h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, opacity: 0.85, flexWrap: 'wrap' } },
+                    h('span', null, t('searchFrom', { name: s.searchSourceName || t('unknownSource') })),
+                    h('button', { type: 'button', onClick: () => runSearch(true), style: { ...smallBtn, fontSize: 11 } }, t('searchContinue')))
+                : null,
+              s.searchProgress ? h('div', { style: { fontSize: 11, opacity: 0.75 } }, s.searchProgress) : null,
+              s.searchError ? h('div', { style: { color: '#c0392b', fontSize: 12 } }, s.searchError) : null,
+              s.searchStopped && !s.searching
+                ? h('div', { style: { display: 'flex', gap: 6, alignItems: 'center', fontSize: 11 } },
+                    h('span', { style: { opacity: 0.75 } }, t('searchStopped')),
+                    h('button', { type: 'button', onClick: () => runSearch(true), style: { ...smallBtn, fontSize: 11 } }, t('searchContinueShort')))
+                : null,
+              h('div', { style: { flex: 1, minHeight: 0, overflowY: 'auto' } },
+                rows.length === 0
+                  ? h('div', { style: { opacity: 0.65, marginTop: 8, fontSize: 12, lineHeight: 1.7 } }, s.searching ? tr('searching') : tr('searchEmpty'))
+                  : rows.map((item, i) => h('div', { key: i, style: rowStyle },
+                      h('div', { style: { flex: 1, minWidth: 0 } },
+                        h('div', { style: lineStyle }, item.title),
+                        item.note ? h('div', { style: { opacity: 0.6, fontSize: 11 } }, item.note) : null),
+                      h('button', {
+                        type: 'button', disabled: !!s.importing, onClick: () => importSearchItem(item),
+                        style: { ...smallBtn, opacity: s.importing ? 0.4 : 1 },
+                      }, s.importing === item.url ? ((s.importProgress ? s.importProgress + ' ' : '') + tr('importingBook')) : tr('importBook'))
+                    ))
+              ),
+              s.notice ? h('div', { style: noticeStyle, onClick: () => store.set({ notice: '' }) }, s.notice) : null
+            );
+          }
+
+          function shelfView() {
+            const books = s.books || [];
+            return h('div', { style: viewStyle },
+              h('div', { style: viewHeader },
+                toolBtn('← ' + tr('back'), backToRead),
+                h('span', { style: { flex: 1, fontWeight: 600 } }, tr('shelfTitle')),
+                toolBtn('🔍 ' + tr('searchTitle'), () => store.set({ panelView: 'search' })),
+                toolBtn('✕', closePanel)
+              ),
+              h('div', { style: { flex: 1, minHeight: 0, overflowY: 'auto' } },
+                books.length === 0
+                  ? h('div', { style: { opacity: 0.65, marginTop: 8, lineHeight: 1.7 } }, tr('shelfEmpty'))
+                  : books.map(meta => {
+                      const current = s.book && s.book.id === meta.id;
+                      // 这本书是否正在抓取全章（下载任务存在且未结束）
+                      const downloading = downloadJobs.has(meta.id);
+                      return h('div', { key: meta.id, style: rowStyle },
+                        h('div', { style: { flex: 1, minWidth: 0 } },
+                          h('div', { style: lineStyle }, meta.title),
+                          h('div', { style: { opacity: 0.6, fontSize: 11 } },
+                            (meta.author ? meta.author + ' · ' : '') + (meta.chapters ? meta.chapters.length : 0) + tr('chapterCount')
+                              + (meta.online ? t('onlineTag') : ' · ' + Math.max(1, Math.round((meta.chars || 0) / 10000)) + t('wordsWan'))
+                              + (downloading ? ' · ' + t('downloadingShelf') + (s.importProgress ? ' ' + s.importProgress : '') : '')
+                              + (current ? ' · ' + tr('currentReading') : ''))),
+                        h('button', { type: 'button', onClick: () => openBook(meta.id), style: { ...smallBtn, fontWeight: current ? 600 : 400 } }, tr('openBook')),
+                        // 下载中把下载按钮换成「停止」：只停下载，不删书
+                        downloading
+                          ? h('button', {
+                              type: 'button',
+                              onClick: () => { cancelDownload(meta.id); store.set({ importProgress: '', notice: t('downloadStopped') }); },
+                              style: { ...smallBtn, color: '#c0392b' },
+                            }, t('stopLabel'))
+                          : h('button', { type: 'button', onClick: () => exportBook(meta.id, meta.title), style: smallBtn }, '💾'),
+                        h('button', { type: 'button', onClick: () => removeBook(meta.id), style: smallBtn }, '✕')
+                      );
+                    })
+              ),
+              s.notice ? h('div', { style: noticeStyle, onClick: () => store.set({ notice: '' }) }, s.notice) : null
+            );
+          }
+
+          // ---- 书源管理：列表 + 新增 / 编辑 / 删除 ----
+          function sourcesView() {
+            const editing = s.editingSource;
+            if (editing) {
+              return h('div', { style: viewStyle },
+                h('div', { style: viewHeader },
+                  toolBtn('← ' + tr('back'), () => store.set({ editingSource: null, notice: '' })),
+                  h('span', { style: { flex: 1, fontWeight: 600 } }, (editing.index >= 0 ? t('sourceEditTitle') : t('sourceAddTitle'))),
+                  toolBtn(t('saveLabel'), saveSourceInEditor),
+                  toolBtn('✕', closePanel)
+                ),
+                h('div', { style: { fontSize: 11, opacity: 0.7, lineHeight: 1.6 } },
+                  t('sourceEditorHint')),
+                h('textarea', {
+                  value: editing.json, spellCheck: false,
+                  onChange: e => store.set({ editingSource: { ...store.get().editingSource, json: e.target.value } }),
+                  style: { flex: 1, minHeight: 160, width: '100%', boxSizing: 'border-box', fontFamily: 'monospace', fontSize: 11, border: '1px solid rgba(120,140,170,0.45)', borderRadius: 6, background: 'transparent', color: 'inherit', padding: '6px 8px', resize: 'vertical' },
+                }),
+                s.notice ? h('div', { style: noticeStyle, onClick: () => store.set({ notice: '' }) }, s.notice) : null
+              );
+            }
+            const customs = s.customSources || [];
+            const builtins = BUILTIN_SOURCES || [];
+            const community = s.communitySources || [];
+            const okCount = community.filter(x => x.status === 'ok').length;
+            return h('div', { style: viewStyle },
+              h('div', { style: viewHeader },
+                toolBtn('← ' + tr('back'), () => store.set({ panelView: 'search' })),
+                h('span', { style: { flex: 1, fontWeight: 600 } }, t('sourcesManageTitle')),
+                toolBtn(t('sourceAdd'), () => store.set({ editingSource: { index: -1, json: '' }, notice: '' })),
+                toolBtn('✕', closePanel)
+              ),
+              h('div', { style: { fontSize: 11, opacity: 0.7 } },
+                t('sourcesSummary', { b: builtins.length, c: community.length, ok: okCount, n: customs.length })),
+              h('div', { style: { flex: 1, minHeight: 0, overflowY: 'auto' } },
+                h('div', { style: { opacity: 0.6, fontSize: 11, margin: '6px 0 2px' } }, t('sourcesBuiltinGroup')),
+                builtins.map((x) => h('div', { key: 'b:' + x.id, style: rowStyle },
+                  h('div', { style: { flex: 1, minWidth: 0 } },
+                    h('div', { style: lineStyle }, x.name),
+                    h('div', { style: { opacity: 0.55, fontSize: 11 } }, t('sourcesBuiltinTag'))))),
+                h('div', { style: { opacity: 0.6, fontSize: 11, margin: '10px 0 2px' } }, t('sourcesCustomGroup')),
+                customs.length === 0
+                  ? h('div', { style: { opacity: 0.55, fontSize: 11, padding: '4px 0' } }, t('sourcesCustomEmpty'))
+                  : customs.map((x, i) => h('div', { key: 'c:' + i, style: rowStyle },
+                      h('div', { style: { flex: 1, minWidth: 0 } },
+                        h('div', { style: lineStyle }, x.bookSourceName || x.name || t('sourceNameFallback', { n: i + 1 })),
+                        h('div', { style: { opacity: 0.55, fontSize: 11 } }, x.bookSourceUrl || '')),
+                      h('button', { type: 'button', onClick: () => store.set({ editingSource: { index: i, json: JSON.stringify(x, null, 2) }, notice: '' }), style: smallBtn }, t('editLabel')),
+                      h('button', { type: 'button', onClick: () => removeSource(i), style: smallBtn }, t('deleteLabel'))
+                    )),
+                h('div', { style: { opacity: 0.6, fontSize: 11, margin: '10px 0 2px' } }, t('sourcesCommunityGroup', { n: community.length })),
+                community.map((x) => {
+                  const on = x.enabled !== false;
+                  return h('div', { key: 'm:' + x.id, style: rowStyle },
+                    h('div', { style: { flex: 1, minWidth: 0 } },
+                      h('div', { style: lineStyle }, (x.status === 'ok' ? '✔ ' : (x.status === 'partial' ? '△ ' : '? ')) + x.name),
+                      h('div', { style: { opacity: 0.55, fontSize: 11 } }, x.host + (on ? '' : t('sourceDisabledTag')))),
+                    h('button', { type: 'button', onClick: () => toggleCommunitySource(x.id), style: smallBtn }, on ? t('sourceDisable') : t('sourceEnable')),
+                    h('button', { type: 'button', onClick: () => removeCommunitySource(x.id), style: smallBtn }, t('deleteLabel'))
+                  );
+                })
+              ),
+              s.notice ? h('div', { style: noticeStyle, onClick: () => store.set({ notice: '' }) }, s.notice) : null
+            );
+          }
+
+          const mainView = s.panelView === 'search' ? searchView()
+            : s.panelView === 'sources' ? sourcesView()
+            : s.panelView === 'shelf' ? shelfView()
+            : readView();
+
           // 工具栏：置于窗口底部（用户要求），拖动它仍可移动整个面板
           const toolbar = h('div', {
             onMouseDown: (e) => {
@@ -652,38 +1564,21 @@ window.__ModuleLoader__.load({
               store.set({ pinned: !s.pinned }); persist();
             }),
             toolBtn(tr('prevChapter'), () => goChapter(-1), !s.book || s.chapterIndex <= 0),
-            // 章节下拉：固定高度的可滚动列表，章节再多也不会撑高窗口
+            // 章节下拉：按钮只负责开合，弹层在根节点外层用 fixed 渲染（见 chapterMenu）
             h('div', { style: { position: 'relative' } },
               h('button', {
-                type: 'button', disabled: !s.book,
-                onClick: () => setChapterMenuOpen(!chapterMenuOpen),
+                ref: chapterBtnRef, type: 'button', disabled: !s.book,
+                onClick: toggleChapterMenu,
                 style: {
                   maxWidth: 150, border: '1px solid rgba(120,140,170,0.4)', borderRadius: 6,
                   background: 'transparent', color: 'inherit', fontSize: 12, padding: '2px 6px',
                   cursor: s.book ? 'pointer' : 'default', opacity: s.book ? 1 : 0.4,
                   overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                 },
-              }, s.book && s.book.chapters[s.chapterIndex] ? s.book.chapters[s.chapterIndex].title : tr('chapterPlaceholder'), ' ▾'),
-              chapterMenuOpen && s.book ? h('div', {
-                style: {
-                  position: 'absolute', left: 0, bottom: '100%', zIndex: 5,
-                  maxHeight: 220, overflowY: 'auto', minWidth: 160,
-                  border: '1px solid rgba(120,140,170,0.45)', borderRadius: 6,
-                  background: isSettings ? panelBg : readerBg, color: isSettings ? panelColor : eff.color,
-                  boxShadow: '0 2px 10px rgba(0,0,0,0.25)',
-                },
-              }, s.book.chapters.map((c, i) => h('button', {
-                key: i, type: 'button',
-                onClick: () => { store.set({ chapterIndex: i, pageIndex: 0 }); persist(); setChapterMenuOpen(false); },
-                style: {
-                  display: 'block', width: '100%', textAlign: 'left', border: 'none',
-                  background: i === s.chapterIndex ? 'rgba(120,140,170,0.22)' : 'transparent',
-                  color: 'inherit', fontSize: 12, padding: '4px 8px', cursor: 'pointer',
-                  overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                },
-              }, c.title))) : null
+              }, s.book && s.book.chapters[s.chapterIndex] ? s.book.chapters[s.chapterIndex].title : tr('chapterPlaceholder'), ' ▾')
             ),
             toolBtn(tr('nextChapter'), () => goChapter(1), !s.book || s.chapterIndex >= s.book.chapters.length - 1),
+            toolBtn('📚 ' + tr('shelfTitle'), () => store.set({ panelView: 'shelf', settingsOpen: false, open: true })),
             h('span', { style: { flex: 1, minWidth: 4 } }),
             h('span', { style: { opacity: 0.75, whiteSpace: 'nowrap' } },
               s.book ? `${s.chapterIndex + 1}/${s.book.chapters.length}${tr('chapterCount')} · ${pageIndex + 1}/${pageCount}${tr('page')}` : ''),
@@ -694,43 +1589,57 @@ window.__ModuleLoader__.load({
             })
           );
 
-          return h('div', {
+          // 章节弹层：fixed 定位在根节点外层，不会被面板的 overflow:hidden 裁掉
+          const chapterMenu = chapterMenuOpen && s.book && chapterMenuRect && !isLarge ? h('div', {
+            ref: chapterMenuRef,
+            style: {
+              position: 'fixed', left: chapterMenuRect.left, bottom: chapterMenuRect.bottom,
+              width: chapterMenuRect.width, maxHeight: chapterMenuRect.maxHeight,
+              overflowY: 'auto', zIndex: 100001,
+              border: '1px solid rgba(120,140,170,0.45)', borderRadius: 6,
+              background: readerBg, color: eff.color,
+              boxShadow: '0 2px 10px rgba(0,0,0,0.25)',
+            },
+          }, s.book.chapters.map((c, i) => h('button', {
+            key: i, type: 'button',
+            onClick: () => {
+              if (s.book && s.book.online) { chapterText = ''; store.set({ chapterIndex: i, pageIndex: 0, textVersion: (s.textVersion || 0) + 1 }); }
+              else store.set({ chapterIndex: i, pageIndex: 0 });
+              persist(); setChapterMenuOpen(false);
+            },
+            style: {
+              display: 'block', width: '100%', textAlign: 'left', border: 'none',
+              background: i === s.chapterIndex ? 'rgba(120,140,170,0.22)' : 'transparent',
+              color: 'inherit', fontSize: 12, padding: '4px 8px', cursor: 'pointer',
+              overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+            },
+          }, c.title))) : null;
+
+          return h(React.Fragment, null, h('div', {
             style: wrapStyle,
             onMouseEnter: () => cancelHide(), // 鼠标进入阅读区，取消收起
-            onMouseLeave: () => scheduleHide(), // 鼠标移出阅读区即收起，需重新点击图标打开
+            // 弹窗里的书架/找书需要持续操作、章节弹层在面板之外，这两种情况鼠标离开都不收起
+            onMouseLeave: () => {
+              if (isPopup || chapterMenuOpen) return;
+              // 刚点了弹窗里的「返回」：鼠标还在原弹窗位置，不算离开阅读区
+              if (keepOpenOnLeave) { keepOpenOnLeave = false; return; }
+              scheduleHide();
+            },
             onDragOver: (e) => e.preventDefault(),
             onDrop: onDrop,
           },
-            // 正文区：左 28% 上一页，右 28% 下一页，中间可选中
-            !s.settingsOpen ? h('div', {
-              onClick: onReadClick,
-              style: {
-                position: 'relative', flex: 1, overflow: 'hidden', padding: '2px 14px',
-                fontSize: eff.fontSize, lineHeight: eff.lineHeight, cursor: 'pointer',
-              },
-            },
-              !s.book
-                ? h('div', { style: { opacity: 0.7, fontSize: 13, lineHeight: 1.6 } }, tr('importHint'))
-                : (!fullText
-                  ? h('div', null,
-                      h('div', { style: { opacity: 0.7, fontSize: 12, marginBottom: 4 } }, tr('reopenHint')),
-                      h('button', {
-                        type: 'button', onClick: () => fileRef.current && fileRef.current.click(),
-                        style: { border: '1px solid rgba(120,140,170,0.4)', background: 'transparent', color: 'inherit', borderRadius: 6, fontSize: 12, padding: '2px 8px', cursor: 'pointer' },
-                      }, tr('import'))
-                    )
-                  : h('div', { style: { whiteSpace: 'pre-wrap', wordBreak: 'break-word', userSelect: 'text' } }, pageText)),
-              h('div', { style: { position: 'absolute', left: 0, top: 0, bottom: 0, width: '28%', display: 'flex', alignItems: 'center', pointerEvents: 'none' } },
-                h('span', { style: { opacity: 0.15, fontSize: 22, paddingLeft: 4 } }, tr('prevPage'))),
-              h('div', { style: { position: 'absolute', right: 0, top: 0, bottom: 0, width: '28%', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', pointerEvents: 'none' } },
-                h('span', { style: { opacity: 0.15, fontSize: 22, paddingRight: 4 } }, tr('nextPage'))),
-              // 边缘缩放手柄：右边缘调宽、下边缘调高、右下角同时调
-              h('div', { title: tr('resizeHint'), onMouseDown: e => startResize(e, 'e'), onClick: e => e.stopPropagation(), style: { position: 'absolute', right: 0, top: 10, bottom: 10, width: 6, cursor: 'ew-resize', zIndex: 4 } }),
-              h('div', { title: tr('resizeHint'), onMouseDown: e => startResize(e, 's'), onClick: e => e.stopPropagation(), style: { position: 'absolute', bottom: 0, left: 10, right: 10, height: 6, cursor: 'ns-resize', zIndex: 4 } }),
-              h('div', { title: tr('resizeHint'), onMouseDown: e => startResize(e, 'se'), onClick: e => e.stopPropagation(), style: { position: 'absolute', right: 0, bottom: 0, width: 16, height: 16, cursor: 'nwse-resize', zIndex: 5 } })
-            ) : null,
+            // 阅读区只在阅读视图渲染；书架/找书/书源改走下面的独立大弹窗
+            s.settingsOpen || isPopup ? null : mainView,
             // 隐藏的文件选择 input
             h('input', { ref: fileRef, type: 'file', accept: '.txt,text/plain', style: { display: 'none' }, onChange: onFile }),
+            // 书架/找书/书源：与设置面板同尺寸的独立弹窗，不再受输入框大小限制
+            isPopup && !s.settingsOpen ? h('div', {
+              style: {
+                flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column',
+                background: panelBg, color: panelColor,
+                fontFamily: peff.fontFamily, fontSize: peff.fontSize, lineHeight: peff.lineHeight,
+              },
+            }, mainView) : null,
             // 设置面板：独立大面板完整展示
             s.settingsOpen ? h('div', {
               style: {
@@ -770,7 +1679,7 @@ window.__ModuleLoader__.load({
                       toolBtn(tr('profileSelect'), () => {
                         updateStyle({ ...DEFAULT_STYLE, ...(s.profiles[name] || {}) });
                         store.set({ pos: null });
-                        if (s.book) store.set({ book: { ...s.book, chapters: detectChapters(fullText, store.get().style.customRegex) }, chapterIndex: 0, pageIndex: 0 });
+                        if (s.book && fullText) store.set({ book: { ...s.book, chapters: detectChapters(fullText, store.get().style.customRegex) }, chapterIndex: 0, pageIndex: 0 });
                         store.set({ notice: t('profileApplied', { name }) });
                         persist();
                       }),
@@ -908,19 +1817,19 @@ window.__ModuleLoader__.load({
                 toolBtn(tr('reset'), () => {
                   updateStyle({ ...DEFAULT_STYLE });
                   store.set({ pos: null });
-                  if (s.book) store.set({ book: { ...s.book, chapters: detectChapters(fullText, '') }, chapterIndex: 0, pageIndex: 0 });
+                  if (s.book && fullText) store.set({ book: { ...s.book, chapters: detectChapters(fullText, '') }, chapterIndex: 0, pageIndex: 0 });
                 }),
                 toolBtn(tr('resetPos'), () => { store.set({ pos: null }); persist(); }),
                 toolBtn(tr('done'), () => {
-                  if (s.book) store.set({ book: { ...s.book, chapters: detectChapters(fullText, store.get().style.customRegex) } });
+                  if (s.book && fullText) store.set({ book: { ...s.book, chapters: detectChapters(fullText, store.get().style.customRegex) } });
                   store.set({ settingsOpen: false }); persist();
                 })
               ),
               )
             ) : null,
-            // 工具栏固定在窗口最下方
-            toolbar
-          );
+            // 工具栏固定在窗口最下方（弹窗模式不显示阅读工具栏）
+            isPopup ? null : toolbar
+          ), chapterMenu);
 
           function settingRow(label, control, value) {
             return h('div', {
@@ -967,6 +1876,9 @@ window.__ModuleLoader__.load({
             return '#' + [1, 2, 3].map(i => Number(m[i]).toString(16).padStart(2, '0')).join('');
           }
         }
+
+        // 异步恢复书架与上次在读的书；不阻塞首帧，失败也不影响导入
+        hydrate().catch(() => { /* 首次启动时书库不可用，忽略 */ });
 
         ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
           name: 'conversation.input.left', id: 'novel-reader-trigger', order: 6, label: () => tr('name'), locale: NS,
