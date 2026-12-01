@@ -172,3 +172,13 @@
 - GitHub PR：本机无 gh / TOKEN / git-credential，需 PAT 或在网页点一次 Create pull request。
 
 **踩坑**：npm CLI 遇 EOTP 时打印的授权链接被遮成 `***` 且立即退出，无法在非交互 shell 完成 web 授权；每次失败还会在 npm 侧留下暂存版本号，导致该版本号永久不可再用（只能换号）。桌面自动化操作 Edge 会与用户当前浏览行为冲突（窗口标题在操作瞬间变成用户的搜索页），应立即停手。
+
+## 2026-12-01 追加：npm 1.2.0 已发布（复核结论）
+
+之前记录的「npm 发布受阻」是当时快照；稍后复核 registry，**1.2.0 已经发上去了**：
+
+- `dist-tags.latest = 1.2.0`，发布时间 2026-12-01T09:26Z；
+- 下载 tarball 逐文件 sha256 对比：client.js / index.js / lib/sources/index.js / lib/sources/wikisource.js / lib/community-sources.js / locale/zh.json **全部一致**，docs 下四张新截图齐全；
+- 说明先前那次 publish 在浏览器授权完成后其实是成功的，1.2.1 / 1.2.2 只是失败尝试留下的暂存记录，不会出现在版本列表。
+
+因此仓库版本号从 1.2.3 回退到 **1.2.0**，与线上一致；`PUBLISH.md` 重写为「只剩市场 PR + 仓库 About」两件事。教训：**判断发布是否成功要看 registry 实际 dist-tags，不要只看 CLI 的 EOTP 报错**。
