@@ -4,3 +4,5 @@ node_modules/
 # 临时测试文件
 nsr-*.mjs
 .tmp-client-test.mjs
+
+.DS_Store
