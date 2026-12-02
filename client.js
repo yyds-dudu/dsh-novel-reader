@@ -13,6 +13,7 @@ window.__ModuleLoader__.load({
     const DB_NAME = 'dsh-novel-reader'; // IndexedDB：本地书架（元数据 + 正文）
     const SOURCES_KEY = NS + ':sources'; // 用户自填书源，存 JSON 数组
     const HIDDEN_KEY = NS + ':hidden-sources'; // 用户删除的社区书源 id，重启后仍生效
+    const SEARCH_KEY = NS + ':search'; // 搜索偏好：{ concurrency, sourceIds }；sourceIds 为 null 表示按默认全选
     const MAX_BOOK_TEXT = 2000000; // 单本正文上限，防止异常页面撑爆本地存储
     const BUILTIN_SOURCES = [
       { id: 'daizhige', name: '殆知阁（公版古典）' },
@@ -103,10 +104,16 @@ window.__ModuleLoader__.load({
         confirmDeleteBook: 'Delete "{title}"? The local text will be removed too.', currentReading: 'Reading',
         healthRun: '🩺 Check', healthBusy: 'Checking…', healthProgress: 'Checking {done}/{total}',
         healthDone: 'Checked: {ok}/{total} available',
-        stopLabel: '⏹ Stop', searchFrom: 'From: {name}', unknownSource: 'unknown source',
-        searchContinue: 'Search other sources →', searchContinueShort: 'Search again', searchStopped: 'Stopped',
-        searchProgress: 'Searching: {name} ({i}/{n})',
-        searchAllFailed: 'Tried {n} sources, none matched "{q}"', noSources: 'No available sources',
+        stopLabel: '⏹ Stop', searchContinueShort: 'Search again', searchStopped: 'Stopped',
+        searchSettings: 'Search settings · {n} at a time · {m} sources',
+        searchConcurrency: 'Concurrency', searchSourcesCount: '{n} of {m} sources selected',
+        searchSelectAll: 'All', searchSelectRecommended: 'Recommended', searchSelectClear: 'None', searchResetDefault: 'Default',
+        searchNoSelected: 'Pick at least one source to search',
+        searchPoolProgress: 'Searching {done}/{total} sources · {hits} hits · {failed} failed',
+        searchPoolResult: '{done}/{total} sources done · {hits} hits · {failed} failed',
+        searchNoHit: 'Tried {n} sources, none matched "{q}"',
+        searchSourceCount: '{n} source(s)', searchHeat: 'heat {n}',
+        sourceBuiltinTag: 'built-in', sourceCustomTag: 'custom',
         fetchingAll: 'Fetching all chapters and downloading txt… (delete the book in the shelf to abort)',
         importedAndDownloaded: 'Imported and downloaded: {name}.txt',
         importDownloadFailed: 'Added to shelf, but the automatic download failed: {msg}',
@@ -171,10 +178,16 @@ window.__ModuleLoader__.load({
         confirmDeleteBook: '确定删除「{title}」？本地正文也会一起删除。', currentReading: '在读',
         healthRun: '🩺 体检', healthBusy: '体检中…', healthProgress: '体检中 {done}/{total}',
         healthDone: '体检完成：{ok}/{total} 可用',
-        stopLabel: '⏹ 停止', searchFrom: '来自：{name}', unknownSource: '未知书源',
-        searchContinue: '继续搜索其他书源 →', searchContinueShort: '继续搜索', searchStopped: '已停止',
-        searchProgress: '正在搜索：{name}（{i}/{n}）',
-        searchAllFailed: '已试过 {n} 个书源，都没有找到「{q}」', noSources: '没有可用的书源',
+        stopLabel: '⏹ 停止', searchContinueShort: '重新搜索', searchStopped: '已停止',
+        searchSettings: '搜索设置 · 并发 {n} · {m} 个书源',
+        searchConcurrency: '并发数', searchSourcesCount: '已选 {n}/{m} 个书源',
+        searchSelectAll: '全选', searchSelectRecommended: '推荐', searchSelectClear: '清空', searchResetDefault: '恢复默认',
+        searchNoSelected: '至少选择一个书源才能搜索',
+        searchPoolProgress: '并发搜索中 已完成 {done}/{total} · 命中 {hits} · 失败 {failed}',
+        searchPoolResult: '已完成 {done}/{total} · 命中 {hits} · 失败 {failed}',
+        searchNoHit: '已试过 {n} 个书源，都没有找到「{q}」',
+        searchSourceCount: '{n} 个来源', searchHeat: '热度 {n}',
+        sourceBuiltinTag: '内置', sourceCustomTag: '自定义',
         fetchingAll: '正在抓取全部章节并下载 txt…（可在书架点 ✕ 删除来中止）',
         importedAndDownloaded: '已导入并下载：{name}.txt',
         importDownloadFailed: '已加入书架，但自动下载失败：{msg}',
@@ -341,6 +354,7 @@ window.__ModuleLoader__.load({
           store.set({ profiles: p });
         }
 
+        const searchPrefs = loadSearchPrefs();
         const store = createStore({
           open: false, pinned: false, book: null, chapterIndex: 0, pageIndex: 0,
           style: { ...DEFAULT_STYLE }, pos: null, settingsOpen: false, notice: '',
@@ -348,7 +362,8 @@ window.__ModuleLoader__.load({
           // 在线找书 / 书架
           panelView: 'read', books: [], textVersion: 0,
           searchQuery: '', searching: false, searchResults: [], searchError: '', importing: '', importProgress: '',
-          searchProgress: '', searchStopped: false, searchSourceName: '', searchCursor: 0,
+          searchStopped: false, searchConcurrency: searchPrefs.concurrency, searchSourceIds: searchPrefs.sourceIds,
+          searchSettingsOpen: false, searchDone: 0, searchTotal: 0, searchFailed: 0, searchHits: 0,
           editingSource: null, // { index, json }：书源编辑框状态；index>=0 编辑，-1 新增
           activeSourceId: 'daizhige', customSources: loadCustomSources(),
           communitySources: [], healthBusy: false, healthMsg: '',
@@ -698,81 +713,188 @@ window.__ModuleLoader__.load({
           if ((st.communitySources || []).some(x => x.id === active)) return { id: active };
           return { id: 'daizhige' };
         }
-        // ---- 自动多源搜索 ----
-        // 不要求用户选源：按「内置 → 社区验证 → 社区候选 → 自定义」的顺序逐个试，
-        // 找到结果就停下来让用户看；用户可以点「继续搜索」换下一个源再找，或点「停止」。
-        let searchCursor = 0;      // 下次从第几个源开始
-        let searchAbort = null;    // 当前搜索的取消令牌
+        // ---- 并发多源搜索 ----
+        // 先由用户挑好参与并发查询的书源（选择会记住，下次直接用），搜索时按并发量同时打多个源；
+        // 结果按「书名相似度 + 热度」倒序排，同一本书多源命中会合并去重。
+        let searchAbort = null; // 当前搜索的取消令牌
 
-        /** 按可用性排出搜索顺序：状态 ok 的优先，其次内置，最后未验证。 */
-        function searchOrder() {
+        function loadSearchPrefs() {
+          try {
+            const d = JSON.parse(localStorage.getItem(SEARCH_KEY) || 'null');
+            if (!d || typeof d !== 'object') return { concurrency: 5, sourceIds: null };
+            return {
+              concurrency: Math.max(1, Math.min(10, Number(d.concurrency) || 5)),
+              sourceIds: Array.isArray(d.sourceIds) ? d.sourceIds.filter(x => typeof x === 'string') : null,
+            };
+          } catch (e) { return { concurrency: 5, sourceIds: null }; }
+        }
+        /** 保存搜索偏好：并发量 / 选中的书源（null = 默认全选）。 */
+        function saveSearchPrefs(patch) {
+          const st = store.get();
+          const next = {
+            concurrency: patch.concurrency != null ? Math.max(1, Math.min(10, Number(patch.concurrency) || 5)) : st.searchConcurrency,
+            sourceIds: patch.sourceIds !== undefined ? patch.sourceIds : st.searchSourceIds,
+          };
+          try { localStorage.setItem(SEARCH_KEY, JSON.stringify(next)); } catch (e) { /* 存储不可用 */ }
+          store.set({ searchConcurrency: next.concurrency, searchSourceIds: next.sourceIds });
+        }
+
+        const STATUS_RANK = { ok: 0, partial: 1, unknown: 2 };
+        /** 全部可搜索书源，按可用性排序：内置 → 自定义 → 社区验证 → 社区候选 → 社区未验证。 */
+        function allSearchSources() {
           const st = store.get();
           const list = [];
-          // 内置源排最前（合规且稳定）
-          for (const b of BUILTIN_SOURCES) list.push({ id: b.id, name: b.name, rank: 0 });
-          // 社区源：ok(1) → partial(2) → unknown(3)
-          const rankOf = (s2) => s2 === 'ok' ? 1 : (s2 === 'partial' ? 2 : 3);
-          const community = (st.communitySources || [])
-            .filter((x) => x.enabled !== false)
-            .slice()
-            .sort((a, b) => rankOf(a.status) - rankOf(b.status));
-          for (const c of community) list.push({ id: c.id, name: c.name, rank: rankOf(c.status) });
-          // 自定义书源（按名称引用）
-          for (const cs of st.customSources || []) list.push({ id: cs.name || cs.bookSourceName, name: cs.name || cs.bookSourceName, rank: 2 });
+          for (const b of BUILTIN_SOURCES) list.push({ id: b.id, name: b.name, status: 'ok', group: 'builtin' });
+          for (const cs of st.customSources || []) {
+            const nm = cs.name || cs.bookSourceName;
+            if (nm) list.push({ id: nm, name: nm, status: 'ok', group: 'custom' });
+          }
+          const community = (st.communitySources || []).filter(x => x.enabled !== false).slice()
+            .sort((a, b) => (STATUS_RANK[a.status] == null ? 2 : STATUS_RANK[a.status]) - (STATUS_RANK[b.status] == null ? 2 : STATUS_RANK[b.status]));
+          for (const c of community) list.push({ id: c.id, name: c.name, status: c.status || 'unknown', group: 'community' });
           return list;
         }
-
-        /** 从 cursor 开始逐个源搜索，直到出结果或全部试完。 */
-        async function runSearch(continueMode) {
-          const st = store.get();
-          const query = String(st.searchQuery || '').trim();
-          if (!query) return;
-          if (st.searching) return;
-          if (!continueMode) { searchCursor = 0; store.set({ searchResults: [], searchError: '' }); }
-          const order = searchOrder();
-          if (!order.length) { store.set({ searchError: t('noSources') }); return; }
-          if (searchCursor >= order.length) { searchCursor = 0; }
-
-          const token = { cancelled: false };
-          searchAbort = token;
-          store.set({ searching: true, searchError: '', searchProgress: '', searchStopped: false });
-          const tried = [];
-          try {
-            while (searchCursor < order.length) {
-              if (token.cancelled) { store.set({ searching: false, searchStopped: true, searchProgress: '' }); return; }
-              const src = order[searchCursor];
-              store.set({ searchProgress: t('searchProgress', { name: src.name, i: searchCursor + 1, n: order.length }) });
-              try {
-                const data = await hostCall('search', { source: { id: src.id }, query, page: 0 });
-                const items = data.items || [];
-                if (items.length) {
-                  // 给每条结果打上来源标记，导入时才知道该用哪个书源
-                  const tagged = items.map((it) => ({ ...it, _srcId: src.id, _srcName: src.name }));
-                  store.set({ searchResults: tagged, searching: false, searchProgress: '', searchSourceName: src.name });
-                  searchCursor += 1; // 下次「继续搜索」从这个源之后开始
-                  return;
-                }
-                tried.push(src.name);
-              } catch (e) {
-                tried.push(src.name); // 抛错也算试过，继续下一个
-              }
-              searchCursor += 1;
-            }
-            // 全部试完都没有
-            store.set({
-              searching: false, searchProgress: '', searchCursor,
-              searchError: t('searchAllFailed', { n: order.length, q: query }),
-            });
-          } finally {
-            if (searchAbort === token) searchAbort = null;
-            store.set({ searching: false, searchProgress: '' });
+        /** 实际参与本轮搜索的书源：用户选过就按选择，没选过用默认全集。 */
+        function selectedSearchSources() {
+          const all = allSearchSources();
+          const ids = store.get().searchSourceIds;
+          if (!Array.isArray(ids)) return all;
+          const pick = new Set(ids);
+          return all.filter(x => pick.has(x.id));
+        }
+        function normTitle(v) {
+          return String(v == null ? '' : v).toLowerCase()
+            .replace(/[\s\u3000·:：\-—–_,，.。!！?？'"“”‘’()（）\[\]【】<>《》]/g, '');
+        }
+        /** 书名相似度：完全一致 100，前缀 92，包含 86，其余按双字重合度折算。 */
+        function titleSimilarity(q, title) {
+          const a = normTitle(q), b = normTitle(title);
+          if (!a || !b) return 0;
+          if (b === a) return 100;
+          if (b.startsWith(a)) return 92;
+          if (b.includes(a)) return 86;
+          const A = [], B = new Set();
+          for (let i = 0; i + 1 < a.length; i += 1) A.push(a.slice(i, i + 2));
+          for (let i = 0; i + 1 < b.length; i += 1) B.add(b.slice(i, i + 2));
+          if (!A.length || !B.size) return 0;
+          let hit = 0;
+          for (const g of A) if (B.has(g)) hit += 1;
+          return Math.round((2 * hit / (A.length + B.size)) * 78);
+        }
+        /** 把「N 小时前 / 3 天前 / 2026-05-01」这类更新时间折算成天数，认不出返回 null。 */
+        function ageDays(raw) {
+          const s = String(raw || '');
+          if (!s) return null;
+          if (/刚刚|分钟|小时/.test(s)) return 0.1;
+          const ago = /(\d+)\s*天前/.exec(s);
+          if (ago) return Number(ago[1]);
+          let y, m, d;
+          const full = /(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})/.exec(s);
+          if (full) { y = Number(full[1]); m = Number(full[2]); d = Number(full[3]); }
+          else {
+            const half = /(\d{1,2})[-/月](\d{1,2})/.exec(s);
+            if (!half) return null;
+            m = Number(half[1]); d = Number(half[2]); y = new Date().getFullYear();
           }
+          const t = new Date(y, m - 1, d).getTime();
+          if (!Number.isFinite(t)) return null;
+          const diff = (Date.now() - t) / 86400000;
+          return diff >= -1 ? Math.max(0, diff) : null;
+        }
+        /** 热度：有更新时间就按新鲜度给分，没有就退回书源可信度（ok 10 / partial 5 / 未验证 2）。 */
+        function heatScore(item, src) {
+          const days = ageDays(item.updateTime);
+          let heat = days == null ? (src.status === 'ok' ? 10 : (src.status === 'partial' ? 5 : 2)) : Math.max(0, 15 - days * 0.5);
+          if (item.author) heat += 2;
+          return Math.round(heat);
+        }
+        /** 收集一条结果：过滤不像的、按「标题+作者」去重，同书多源命中记下全部来源。 */
+        function collectItem(bucket, query, src, item) {
+          const title = String(item.title || '').trim();
+          const url = String(item.url || '').trim();
+          if (!title || !url) return;
+          const sim = titleSimilarity(query, title);
+          if (sim < 55) return; // 完全不像的书名直接过滤掉
+          // 各站作者字段格式不一（「作者：X」「著者：X」），统一去掉前缀再去重
+          const author = String(item.author || '').replace(/^(?:作者|著者|author)\s*[:：]\s*/i, '').trim();
+          const key = normTitle(title) + '#' + normTitle(author);
+          const heat = heatScore({ ...item, author }, src);
+          const rec = {
+            title, author, url,
+            _srcId: src.id, _srcName: src.name, sim, heat, score: sim + heat, sources: [src.name],
+          };
+          const old = bucket.get(key);
+          if (!old) { bucket.set(key, rec); return; }
+          if (!old.sources.includes(src.name)) old.sources.push(src.name);
+          // 同书多源命中：换成分数明显更高的来源作为导入入口，否则保留先到的那条
+          if (rec.score > old.score + 6) { rec.sources = old.sources; bucket.set(key, rec); }
+        }
+        function rankResults(bucket) {
+          return Array.from(bucket.values()).sort((a, b) => (b.score - a.score) || (a.title.length - b.title.length));
+        }
+        function withTimeout(promise, ms) {
+          return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('timeout')), ms);
+            promise.then((v) => { clearTimeout(timer); resolve(v); }, (e) => { clearTimeout(timer); reject(e); });
+          });
         }
 
-        /** 停止当前搜索。 */
+        /** 并发搜索：按设置的书源集合与并发量同时查询，结果边到边排序，可随时停止。 */
+        async function runSearch() {
+          const st = store.get();
+          const query = String(st.searchQuery || '').trim();
+          if (!query || st.searching) return;
+          // 社区源是异步拉取的；还没拿到时先补一次，否则只会搜到内置源
+          if (!(st.communitySources || []).length) { try { await loadCommunitySources(); } catch (e) { /* 忽略 */ } }
+          const list = selectedSearchSources();
+          if (!list.length) { store.set({ searchError: t('searchNoSelected') }); return; }
+          const concurrency = Math.max(1, Math.min(10, Number(store.get().searchConcurrency) || 5));
+          const token = { cancelled: false };
+          searchAbort = token;
+          const bucket = new Map();
+          let done = 0, failed = 0, cursor = 0, lastPublish = 0;
+          store.set({ searching: true, searchStopped: false, searchError: '', searchResults: [], searchHits: 0, searchDone: 0, searchTotal: list.length, searchFailed: 0 });
+          const publish = (final) => {
+            const ranked = rankResults(bucket);
+            const now = Date.now();
+            if (!final && now - lastPublish < 250) return; // 结果多时合并刷新，避免每个源都重渲染
+            lastPublish = now;
+            store.set({ searchResults: ranked, searchHits: ranked.length, searchDone: done, searchFailed: failed });
+            return ranked;
+          };
+          const worker = async () => {
+            while (!token.cancelled) {
+              const index = cursor; cursor += 1;
+              if (index >= list.length) return;
+              const src = list[index];
+              try {
+                const data = await withTimeout(hostCall('search', { source: { id: src.id }, query, page: 0 }), 15000);
+                const items = (data && data.items) || [];
+                for (const it of items) collectItem(bucket, query, src, it);
+              } catch (e) { failed += 1; } // 单源超时/报错只计数，不影响其它源
+              done += 1;
+              if (!token.cancelled) publish(false);
+            }
+          };
+          try {
+            await Promise.all(Array.from({ length: Math.min(concurrency, list.length) }, worker));
+          } catch (e) {
+            store.set({ searchError: (e && e.message) || '搜索失败' });
+          } finally {
+            if (searchAbort === token) searchAbort = null;
+          }
+          if (token.cancelled) { store.set({ searching: false, searchStopped: true, searchDone: done, searchFailed: failed }); return; }
+          const ranked = publish(true);
+          store.set({
+            searching: false, searchDone: done, searchFailed: failed,
+            searchError: ranked.length ? '' : t('searchNoHit', { n: list.length, q: query }),
+          });
+        }
+
+        /** 停止当前搜索：不再派发新书源，正在飞的请求结果直接丢弃。 */
         function stopSearch() {
           if (searchAbort) searchAbort.cancelled = true;
-          store.set({ searching: false, searchProgress: '', searchStopped: true });
+          store.set({ searching: false, searchStopped: true });
         }
         async function importSearchItem(item) {
           if (store.get().importing) return;
@@ -1378,6 +1500,41 @@ window.__ModuleLoader__.load({
             );
           }
 
+          /** 搜索设置区：并发量 + 参与并发查询的书源（选择会记住）。 */
+          function searchSettingsView() {
+            const all = allSearchSources();
+            const pick = new Set(selectedSearchSources().map(x => x.id));
+            const toggle = (id) => {
+              const ids = all.filter(x => pick.has(x.id) !== (x.id === id)).map(x => x.id);
+              saveSearchPrefs({ sourceIds: ids });
+            };
+            const mark = (st2) => (st2 === 'ok' ? '✔' : (st2 === 'partial' ? '△' : '?'));
+            return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, padding: '6px 0', borderTop: '1px solid rgba(128,128,128,0.25)', borderBottom: '1px solid rgba(128,128,128,0.25)' } },
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, flexWrap: 'wrap' } },
+                h('span', { style: { opacity: 0.8 } }, tr('searchConcurrency')),
+                h('input', {
+                  type: 'number', min: 1, max: 10, value: s.searchConcurrency,
+                  onChange: e => saveSearchPrefs({ concurrency: Number(e.target.value) }),
+                  style: { ...fieldStyle, width: 56, padding: '2px 4px' },
+                }),
+                h('button', { type: 'button', onClick: () => saveSearchPrefs({ sourceIds: all.filter(x => x.status === 'ok').map(x => x.id) }), style: { ...smallBtn, fontSize: 11 } }, tr('searchSelectRecommended')),
+                h('button', { type: 'button', onClick: () => saveSearchPrefs({ sourceIds: all.map(x => x.id) }), style: { ...smallBtn, fontSize: 11 } }, tr('searchSelectAll')),
+                h('button', { type: 'button', onClick: () => saveSearchPrefs({ sourceIds: [] }), style: { ...smallBtn, fontSize: 11 } }, tr('searchSelectClear')),
+                h('button', { type: 'button', onClick: () => saveSearchPrefs({ sourceIds: null }), style: { ...smallBtn, fontSize: 11 } }, tr('searchResetDefault'))
+              ),
+              h('div', { style: { fontSize: 11, opacity: 0.7 } }, t('searchSourcesCount', { n: pick.size, m: all.length })),
+              h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 150, overflowY: 'auto' } },
+                all.map(src2 => h('label', { key: src2.id, style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' } },
+                  h('input', { type: 'checkbox', checked: pick.has(src2.id), onChange: () => toggle(src2.id) }),
+                  h('span', null, mark(src2.status) + ' ' + src2.name),
+                  // 社区源同名很多（同一站点的多个镜像），把小字换成域名便于区分
+                  h('span', { style: { opacity: 0.55, fontSize: 10 } }, src2.group === 'builtin' ? t('sourceBuiltinTag') : (src2.group === 'custom' ? t('sourceCustomTag') : src2.id.replace(/^src:/, '')))
+                ))
+              ),
+              pick.size === 0 ? h('div', { style: { fontSize: 11, color: '#c0392b' } }, tr('searchNoSelected')) : null
+            );
+          }
+
           function searchView() {
             const rows = s.searchResults || [];
             return h('div', { style: viewStyle },
@@ -1388,30 +1545,32 @@ window.__ModuleLoader__.load({
                 toolBtn(s.healthBusy ? (s.healthMsg || t('healthBusy')) : t('healthRun'), () => runHealth(), s.healthBusy),
                 toolBtn('✕', closePanel)
               ),
-              // 不选源：自动按可用书源顺序找
               h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
                 h('input', {
                   type: 'text', value: s.searchQuery, placeholder: tr('searchPlaceholder'),
                   onChange: e => store.set({ searchQuery: e.target.value }),
-                  onKeyDown: e => { if (e.key === 'Enter') runSearch(false); },
+                  onKeyDown: e => { if (e.key === 'Enter') runSearch(); },
                   style: { ...fieldStyle, flex: 1 },
                 }),
                 s.searching
                   ? h('button', { type: 'button', onClick: stopSearch, style: { ...smallBtn, color: '#c0392b', fontWeight: 600 } }, t('stopLabel'))
-                  : h('button', { type: 'button', onClick: () => runSearch(false), style: { ...smallBtn, fontWeight: 600 } }, tr('searchButton'))
+                  : h('button', { type: 'button', onClick: () => runSearch(), style: { ...smallBtn, fontWeight: 600 } }, tr('searchButton'))
               ),
-              // 结果来自哪个源 + 继续换下一个源再搜
-              (!s.searching && rows.length > 0)
-                ? h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, opacity: 0.85, flexWrap: 'wrap' } },
-                    h('span', null, t('searchFrom', { name: s.searchSourceName || t('unknownSource') })),
-                    h('button', { type: 'button', onClick: () => runSearch(true), style: { ...smallBtn, fontSize: 11 } }, t('searchContinue')))
+              // 搜索设置：并发量 + 勾选参与并发查询的书源（默认记住上次选择）
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, opacity: 0.85, cursor: 'pointer' }, onClick: () => store.set({ searchSettingsOpen: !s.searchSettingsOpen }) },
+                h('span', null, (s.searchSettingsOpen ? '▾ ' : '▸ ') + t('searchSettings', { n: s.searchConcurrency, m: selectedSearchSources().length }))
+              ),
+              s.searchSettingsOpen ? searchSettingsView() : null,
+              (s.searching || s.searchDone > 0)
+                ? h('div', { style: { fontSize: 11, opacity: 0.8 } },
+                    s.searching ? t('searchPoolProgress', { done: s.searchDone, total: s.searchTotal, hits: s.searchHits, failed: s.searchFailed })
+                      : t('searchPoolResult', { done: s.searchDone, total: s.searchTotal, hits: s.searchHits, failed: s.searchFailed }))
                 : null,
-              s.searchProgress ? h('div', { style: { fontSize: 11, opacity: 0.75 } }, s.searchProgress) : null,
               s.searchError ? h('div', { style: { color: '#c0392b', fontSize: 12 } }, s.searchError) : null,
               s.searchStopped && !s.searching
                 ? h('div', { style: { display: 'flex', gap: 6, alignItems: 'center', fontSize: 11 } },
                     h('span', { style: { opacity: 0.75 } }, t('searchStopped')),
-                    h('button', { type: 'button', onClick: () => runSearch(true), style: { ...smallBtn, fontSize: 11 } }, t('searchContinueShort')))
+                    h('button', { type: 'button', onClick: () => runSearch(), style: { ...smallBtn, fontSize: 11 } }, t('searchContinueShort')))
                 : null,
               h('div', { style: { flex: 1, minHeight: 0, overflowY: 'auto' } },
                 rows.length === 0
@@ -1419,6 +1578,11 @@ window.__ModuleLoader__.load({
                   : rows.map((item, i) => h('div', { key: i, style: rowStyle },
                       h('div', { style: { flex: 1, minWidth: 0 } },
                         h('div', { style: lineStyle }, item.title),
+                        h('div', { style: { opacity: 0.6, fontSize: 11 } },
+                          (item.author ? item.author + ' · ' : '')
+                            + t('searchSourceCount', { n: (item.sources || []).length })
+                            + (item.sources && item.sources.length ? ' · ' + item.sources.slice(0, 2).join(' / ') : '')
+                            + ' · ' + t('searchHeat', { n: item.heat || 0 })),
                         item.note ? h('div', { style: { opacity: 0.6, fontSize: 11 } }, item.note) : null),
                       h('button', {
                         type: 'button', disabled: !!s.importing, onClick: () => importSearchItem(item),
