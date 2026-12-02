@@ -44,6 +44,8 @@
 
 ![在线找书截图](docs/screenshot-online-search.png)
 
+![搜索设置截图](docs/screenshot-search-settings.png)
+
 **书源管理**：内置 2 个合规源、社区源 50 个（按实测状态标 ✔ / △ / ?）、自定义源任意粘贴；每行可停用 / 删除，顶部 🩺 一键体检复查所有源。
 
 ![书源管理截图](docs/screenshot-sources.png)
