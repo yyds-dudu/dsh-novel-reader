@@ -4,10 +4,10 @@
 
 | 事项 | 状态 |
 |---|---|
-| 代码 / 文档 / 截图 | v1.4.0 已完成本地修改，待提交推送 |
+| 代码 / 文档 / 截图 | v1.4.0 已完成本地修改并已提交推送到 GitHub（`7bcdf1c`） |
 | 版本号 | `package.json` / README 安装示例均为 **1.4.0**；线上 npm latest 仍为 1.2.0 |
 | npm 包 `@yyds-dudu/dsh-novel-reader` | **待由用户在交互终端发布 1.4.0**（本机 npm token 401 失效，非交互 shell 遇 EOTP 会把授权链接遮成 `***` 并退出） |
-| GitHub 仓库 | SSH over 443 已验证；待提交并推送 v1.4.0 |
+| GitHub 仓库 | SSH over 443 已验证；v1.4.0 提交 `7bcdf1c` 已推送到 `origin/main` |
 | 市场条目 PR | fork 分支 `add-novel-reader` 此前已就绪；若条目描述需同步 v1.4.0，用本目录 `dsh-catalog-entry.yml` 更新后再建 PR |
 
 v1.4.0 主要内容：配置 / 进度 / 书籍三类独立备份与恢复、备份保留策略（1/3/7/30 天或永久）、北京时间显示、批量删除书源与一键探测、设置页左右两栏 8 个 tab。
@@ -25,16 +25,9 @@ npm view @yyds-dudu/dsh-novel-reader version   # 期望输出 1.4.0
 
 > 注意：每次失败的 publish 尝试可能在 npm 侧留下不可再用的暂存版本号，若发布失败，下次请换更大的号（如 1.4.1）。
 
-## 2. 提交并推送 GitHub
+## 2. GitHub（已完成）
 
-```bash
-cd /Users/zhangxuan/.dsh/日常对话/dsh-novel-reader
-git add -A
-git commit -m "feat: v1.4.0 三类备份/保留策略/北京时间/设置页两栏"
-git push origin main
-```
-
-SSH over 443 已验证可用。
+v1.4.0 提交 `7bcdf1c`（feat: v1.4.0 三类备份、保留策略、北京时间与设置面板两栏）已推送到 `origin/main`；SSH over 443 已验证可用。
 
 ## 3. 市场 PR（待办）
 
