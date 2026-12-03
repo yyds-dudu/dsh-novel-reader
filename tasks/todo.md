@@ -214,3 +214,186 @@
 - 持久化：并发 8 与 24 个勾选源在重启实例后读回一致。
 - 坑：各站作者的写法不统一（有的带「作者：」前缀），导致同书去重失效；统一去前缀后才合并成 25 个来源。社区站同名镜像多，勾选列表补了域名小字以便区分。
 - 版本 **1.3.0**，README / package.json / dsh-catalog-entry.yml / docs/SOURCES.md 均已同步。
+
+## 2026-12-02 计划：书源批量删除 + 一键探测
+
+**需求（用户 m03918）**
+1. 书源功能支持批量删除操作。
+2. 一键探测书源是否有效。
+
+**设计（已确认的假设）**
+- 批量删除范围：自定义源 + 社区源；内置 2 源只读不参与。自定义源真删（数组过滤），社区源删除=加入 hidden 集（沿用现有 `removeCommunitySource` 语义，重启仍生效）。
+- 交互：每行复选框 + 批量栏（全选 / 全不选 / 全选无效 / 🗑 批量删除(N)）。选择态放 `store.selectedSources`（字符串 key：`c:<index>` / `m:<id>`）。
+- 一键探测：复用现有 `runHealth()`（宿主 `/health` 串行跑搜索→目录→正文），书源管理页加「🩺 一键探测」入口，探测结果回写 status（✔ok / △partial / ?unknown / fail），配「全选无效」可一键清理。不自动删除，由用户决定。
+- i18n 四处同步：DICT.en / DICT.zh / locale/en.json / locale/zh.json。
+
+**任务清单**
+- [x] 1. i18n：DICT.en/zh 新增批量与探测文案
+- [x] 2. store 增 selectedSources；新增 toggleSourceSelection / selectAllSources / batchDeleteSources
+- [x] 3. sourcesView：每行复选框 + 批量操作栏 + 一键探测按钮；removeSource 后清空选择
+- [x] 4. locale/en.json 与 zh.json 同步
+- [x] 5. 校验：node --check、JSON 合法、keycheck 四处齐全
+- [x] 6. E2E：临时实例验证批量删除（自定义+社区）、全选无效、探测回写状态
+- [x] 7. 文档 README / docs/SOURCES.md + Review 记录
+
+**Review（2026-12-02）**
+
+- 全部 7 项完成。`node --check client.js/index.js` 通过；两个 locale JSON 与 package.json 解析正常；新增 10 个文案 key 在 DICT.en / DICT.zh / locale/en.json / locale/zh.json 四处齐全。
+- E2E（Edge headless + 临时实例 59226）：书源管理页按钮为「← 返回 / ＋ 新增 / 🩺 一键探测 / ✕ / 全选 / 全不选 / 全选无效 / 🗑 批量删除（0）」，50 个复选框齐全。
+- 批量删除：勾选前 2 个社区源 → 按钮变「🗑 批量删除（2）」→ 确认后 localStorage `hidden-sources` 从 `[]` 变 `["src:xbotaodz.info","src:booksky.cc"]`，无 console/page error。
+- 全选无效：社区源初始分布 ok=22 / partial=21 / unknown=7，点「全选无效」恰好选中 7 个未知源，符合预期。
+- 一键探测：批量删至 2 个源后，点「🩺 一键探测」→ 2 秒完成并自动切到书源管理页，状态回写（✔0 可用）；接口层 health 早前已单次验证 5 源 11 秒全 ok。
+- 坑：E2E 面板定位必须用 fixed + zIndex=100000 + 含「导入 txt」的 div；从阅读视图进入书源页要依次点「📚 书架 → 🔍 找书 → 书源」，直接找「书源」按钮会超时。
+- 设计取舍：「全选无效」只选社区源中 unknown/fail（自定义源未经探测，不混入）；探测后自动切到书源管理页是为了让结果立即可见。
+
+**追加修正（同日）**：搜索页原「🩺 体检」按钮在忙碌时显示的是 `healthBusy` 文案（竟是英文），改为忙碌时也显示 `healthRun` 的「🩺 一键探测」，与书源管理页一致；重新 `node --check` 通过。
+
+
+## 2026-12-03 计划：数据备份与恢复（一键 + 定时）【已完成】
+
+**需求（用户 m00064）**：「帮我做个数据备份功能，支持一键备份到本地数据目录，支持定时自动备份」。用户明确选择：①备份目录 = DSH 数据目录下的专用目录 `~/.dsh/novel-reader-backups/`；②默认每天一次、周期可调（关闭/每小时/每6小时/每天）；③**备份 + 一键恢复**（能从历史备份还原书架、正文与阅读进度）。
+
+**设计**
+- 备份内容：localStorage 六个键（:state/:profiles/:sources/:hidden-sources/:search/:text）+ IndexedDB meta/texts 两表全量（含在线章节缓存），JSON 文件落到宿主侧 `ctx.dshHomePath('novel-reader-backups')`。
+- 宿主半新增 4 条路由：backup/save、backup/list、backup/restore、backup/delete；文件名白名单校验防路径穿越。
+- 浏览器半负责收集/还原数据；定时用 `setTimeout` 链式调度（不靠 setInterval），按 `lastAt` 算到期时间，DSH 关闭期间错过的时间在下次启动时补备份一次。
+- 恢复前 window.confirm 二次确认，先清空 IndexedDB 两表再写回，再覆盖 localStorage，最后 hydrate 重载阅读状态。
+
+**任务清单**
+- [x] 1. 宿主半 index.js：fs import + 4 条备份路由 + 文件名安全校验
+- [x] 2. 浏览器半：备份键常量 / 收集 / 定时调度 / 一键备份 / 历史列表 / 恢复
+- [x] 3. 设置面板新增「数据备份」分组（立即备份、周期、历史、恢复、删除）
+- [x] 4. i18n 四处同步（DICT.en / DICT.zh / locale/en.json / locale/zh.json）
+- [x] 5. 校验：node --check、JSON 解析、keycheck
+- [x] 6. E2E：宿主半隔离 mock ctx 验证 save/list/restore/delete/路径穿越；浏览器半抽取函数 + mock localStorage/IndexedDB/hostCall 验证备份落盘 → 修改数据 → 恢复 → 周期持久化 → 删除
+- [x] 7. 文档 README（功能/使用/隐私）+ Review 记录
+
+**说明**：定时依赖 DSH 客户端运行，关闭期间不备份（浏览器环境固有限制），下次启动会补一次。
+
+**Review（2026-12-03）**
+- 宿主半：4 条路由注册用 ctx.effect + typeof ctx.dshHomePath 守卫，避免宿主未注入时整条插件不激活；文件名用 BACKUP_FILE_RE 白名单校验防路径穿越；保存先写 .tmp 再 rename 原子落盘；createdAt 由文件名切片解析（slice(13,-5) + 正则还原冒号）。隔离 E2E：SAVE/LIST/RESTORE/DELETE 均 200，路径穿越返回 502「无效的备份文件名」。
+- 浏览器半：备份格式 dsh-novel-reader-backup v1，含 localStorage 六键原文 + IndexedDB meta/texts 全量；链式 setTimeout 按 lastAt+interval 调度，关闭期间错过则在下次启动立即补一次，成功失败均重新调度防停摆；恢复先 confirm，清空两表再写回并覆盖 localStorage，最后 hydrate。抽取函数 + mock E2E 全通过（备份→篡改→恢复→周期持久化→删除）。
+- i18n：DICT.en/DICT.zh 与 locale/en.json/locale/zh.json 各 194 键，24 个 backup* 文案键四处一致，node --check 通过。
+- 坑与修正：直接 import index.js 做 mock 会因 lib/legago.js 依赖未装而 ERR_MODULE_NOT_FOUND，改为抽取源码段隔离测试；备份偏好键 BACKUP_KEY 不纳入备份内容（恢复时用当前插件配置的周期，不回滚周期设置）。
+- 局限：备份文件为 JSON 明文，含整本正文，体积可能较大；定时仅在 DSH 客户端运行时生效。
+
+## 2026-12-03 修复：点击「立即备份」无反应
+
+**现象（用户 m00574）**：设置面板点「立即备份」没有任何反馈。
+
+**根因（两个叠加）**
+1. 宿主半 index.js 的 `export const inject = ['connection']` 未声明 `dshHomePath`，但备份路由依赖 `ctx.dshHomePath`。cordis 中未注入的服务不会挂到 ctx，路由注册的守卫 `typeof ctx.dshHomePath !== 'function'` 恒为真 → 4 条备份路由全部未注册 → 前端 POST /backup/save 拿到 404。
+2. 设置面板分支（client.js 约 2012 起）没有渲染 `s.notice`，成功/失败/备份中提示全不可见，于是表现为「点了没反应」。
+
+**修复**
+- index.js：备份目录改为零依赖计算——`process.env.DSH_HOME`（空白视为未设）优先，否则 `join(homedir(), '.dsh')`，再拼 `novel-reader-backups`；与官方 resolveDshHome 逻辑一致。删除 4 条路由的 dshHomePath 守卫，不改动 inject，避免影响原阅读器路由。
+- client.js：设置面板顶部（client.js:2026）补 `s.notice` 渲染，复用 noticeStyle，点击可清除。
+
+**验证**
+- mock ctx（只有 connection，无 dshHomePath）跑 apply()：4 条备份路由全部注册成功。
+- 新目录逻辑下 SAVE 200 / LIST 1 / RESTORE 返回正文，文件落在 <DSH_HOME>/novel-reader-backups/。
+- node --check index.js/client.js 通过。
+- 注意：宿主半改动需**完全重启 DSH 客户端**才生效（路由在启动时注册），浏览器半提示渲染也建议一并重启确认。
+
+## 2026-12-03 修复：重启后 📖 图标消失、插件不可用
+
+**现象（用户 m00741）**：重启 DSH 后书籍图标（📖）都没了，插件直接用不了。
+
+**根因：运行依赖死链，宿主半加载失败**
+- 插件目录 `node_modules/htmlparser2` 与 `dom-serializer` 原为指向 `~/.dsh/profiles/desktop/node_modules/` 的软链，而 profile 目标在最近一次 `pnpm install`（插件市场升级其他插件触发）中被清理，软链变成死链。
+- `lib/legado.js:4-5` 直接 import 这两个包，宿主半 `import('./index.js')` 抛 `ERR_MODULE_NOT_FOUND: Cannot find package 'htmlparser2'`，整条插件条目不激活；浏览器半由宿主 bundle 的 client 入口提供，随之一并消失，表现为 📖 图标不见。
+- 不是数据丢失：IndexedDB 中 `dsh-novel-reader` 库仍有 250 处标记（章节数据 `bv54lym:1299` 等），localStorage 也含 `@local/dsh-novel-reader:hidden-sources` 等键；只是按 origin 隔离，端口变化后读到空书架。
+
+**修复**
+- 删除两个死链软链，在插件目录本地安装实体依赖：`npm install htmlparser2@^10.1.0 dom-serializer@^2.0.0 --no-save --no-package-lock`（版本与 package.json 声明一致）。未改动 package.json / pnpm-lock.yaml，不改源码。
+- 依赖现在自包含于插件目录，不受 profile pnpm install 清理影响。
+
+**验证**
+- `import('./index.js')` 返回 `OK exports: apply,inject`（修复前报 ERR_MODULE_NOT_FOUND）。
+- `node --check client.js` / `index.js` 通过；`require.resolve` 两个包均指向插件目录实体文件。
+- git status 仅原有 7 个文件改动，无新增源码 diff。
+- 需**完全重启 DSH 客户端**重新加载插件后确认图标恢复。
+
+## 2026-12-03 进行中：三类备份拆分 + 设置页左右两栏（用户 m00883 / m00894 / m00903 确认）
+
+**目标**：配置 / 进度 / 书籍三类数据边界彻底清晰、互不影响；三类各自可单独备份与恢复，也支持一次全量备份与按批次全量恢复；设置页改左右两栏。
+
+**完成记录（2026-12-03）**
+- [x] 数据层：新增 :ui / :progress 键；persist 拆为 persistConfig / persistProgress；启动迁移旧 :state；v1 备份恢复走同一拆分
+- [x] 备份层：version:2 + kind 三分类收集；单独 / 全量备份；书籍按指纹判定（自动备份无变化则跳过）；单独 / 全量恢复；历史按批次分组
+- [x] 宿主半：文件名白名单与时间戳解析支持类型段，兼容旧 v1
+- [x] UI：设置页左右两栏 + 7 个 tab；搜索设置 / 书源入口改为跳转 tab；备份矩阵 UI
+- [x] 字典：client.js 内联 DICT.zh/en + locale/zh.json + locale/en.json 同步新增文案
+- [x] 验证：node --check、mock ctx 路由、三类备份数据分离与恢复
+
+**实现要点**
+- 数据边界：config = :ui(style/pos/pinned) + :profiles + :sources + :hidden-sources + :search + :backup；progress = :progress({bookId,chapterIndex,pageIndex})；books = IndexedDB meta/texts。persist 全部替换为 persistConfig / persistProgress。旧 :state 启动时自动拆分迁移并删除；旧 v1 备份恢复也走同一拆分。
+- 备份：version:2 kind=config|progress|books 三个独立文件，文件名 novel-reader-<kind>-<stamp>.json；全量一次生成三份；自动备份三份但 books 指纹无变化则跳过；历史按时间戳分组（同批三份为一组），每组「全量恢复」+ 每文件「单独恢复/删除」。单独恢复各动各域，进度恢复后书不在书架只提示不丢进度。
+- 宿主半：BACKUP_FILE_RE 支持类型段与旧名；LIST 时间戳解析兼容两种命名。
+- 设置页：左侧固定目录 7 项（panel/reader/chapter/search/sources/backup/action），右侧滚动内容；搜索设置与书源入口改为跳转设置 tab，原弹窗功能保留。
+- 修复 bug：lastBooksFingerprint 原按备份历史的 name 字段找 books 文件，但历史已改为批次数组（只有 files），改为遍历批次 files 查找。
+
+**验证**
+- node --check client.js + index.js 通过；JSON.parse locale/zh.json、locale/en.json 通过。
+- mock ctx 四条备份路由全注册；SAVE/LIST/RESTORE/DELETE 均 200；三类文件名通过白名单，时间戳解析正确。
+- 需**完全重启 DSH 客户端**生效（宿主半路由启动时注册，浏览器半一并重载）。
+
+**UI 调整（2026-12-03，用户截图反馈）**
+- [x] 图1：设置页右侧标题栏移出滚动区，改为外层 flex 列（标题栏固定在顶部，内容区独立 overflowY:auto 滚动）；提示条留在内容区顶部
+- [x] 图4：搜索设置书源列表去掉固定 maxHeight:150，改为 flex:1 自适应填满剩余高度；搜索 tab 用 height:100% 撑满内容区，边框保留
+- [x] 图2：确认红框是「已保存配置」（多套样式配置）分组，功能有用，未删除；已向用户说明用途并征询是否确认删除
+- [x] 图3：已向用户说明「章节识别」（正则切章，支撑上一章/下一章/章节跳转）与「操作」（恢复默认/重置位置/完成）的实际用途
+- [x] 验证：node --check client.js 通过
+**目录拆分与边框精简（2026-12-03，用户 m01378）**
+- [x] 左侧目录新增第 8 项「样式管理」（style tab），把原「已保存配置」（多套样式配置：保存/应用/删除）从「设置面板」tab 完整搬入；「设置面板」tab 只保留面板样式（外观/边框/尺寸），左栏首项标签改为「设置面板样式」
+- [x] 阅读区样式 tab 移除「阅读区边框」分组（圆角大小 + 显示边框），与设置面板保持一致；样式渲染逻辑与备份数据不受影响（仅隐藏 UI，样式字段保留）
+- [x] 字典三处同步：client.js 内联 DICT.zh/en + locale/zh.json + locale/en.json 新增 styleManage
+- [x] 修复：编辑时误用 slice(endMarker.length) 导致文件损坏，已按字节规律重建并补做删除；node --check client.js 通过，JSON.parse 两 locale 通过
+- 需刷新页面生效（仅浏览器半 client.js 改动）
+**去掉样式 tab 展示区外框（2026-12-03，用户 m01444/m01447）**
+- [x] bigGroup() 容器去掉外框（原 border:'1px solid rgba(120,140,170,0.28)' + borderRadius:8），改为 padding:0；「设置面板样式」「阅读区样式」两个 tab 的展示区不再有边框，与其他 tab 保持一致。内部小分组标题的分隔线保留。
+- [x] 验证：node --check client.js 通过；仅浏览器半改动，刷新页面生效。
+
+**设置面板打开时隐藏切章三元素（2026-12-03，用户 m01483/m01506）**
+- [x] 底部工具条的「上一章 / 章节标题下拉 / 下一章」三项改为条件渲染：!isSettings（设置面板关闭时）才显示；设置面板打开时隐藏，关闭后原样保留切章导航。
+- [x] 安全性：toggleChapterMenu 已有 if (btn) 空值保护，章节弹层本就在 isLarge（设置/弹窗）时不渲染，隐藏按钮不会报错。
+- [x] 验证：node --check client.js 与 index.js 均通过；仅浏览器半改动，刷新页面生效。
+
+**备份保留策略与批量删除（2026-12-03，用户 m01547）**
+计划（已与用户确认）：
+- [x] 保留天数下拉档位：1/3/7/30 天/永久，默认 1 天；偏好存 BACKUP_KEY 的 keepDays（0=永久）
+- [x] 每次备份（手动/自动）完成后，按批次时间戳删除超过保留天数的旧备份（三类一起清理）；保留天数=0 不自动清理，无法解析时间戳的旧格式跳过避免误删
+- [x] 备份 tab 增加「清空全部」按钮（带确认）与每个批次的「删除整批」按钮（带确认）
+- [x] 字典四处同步（client.js DICT.en/zh + locale/en.json + locale/zh.json）
+- [x] 验证：node --check 两文件 + JSON.parse 两 locale 通过；过期时间判定 7 项用例全部 PASS。仅浏览器半改动，刷新页面生效（备份删除路由本就存在，无需重启 DSH）。
+
+## 备份文件用途标签（2026-12-03，用户反馈看不懂三个文件）
+- 用户发图反馈：点一次备份生成三个文件，但没写每个文件是干嘛的。
+- 改动 client.js：备份 tab 按钮区上方加用途说明行（backupKindHint，说明配置/进度/书籍三类各存什么）；历史列表每个文件行前加 [配置]/[进度]/[书籍]/[旧格式] 类型标签（按 file.kind 映射）。
+- 字典四处同步新增 backupKindHint/backupKindConfig/backupKindProgress/backupKindBooks/backupKindAll（client.js DICT.en/zh + locale/en.json + locale/zh.json）。
+- 验证：node --check 两文件 + JSON.parse 两 locale 通过。仅浏览器半改动，刷新生效。
+
+## 备份时间改为北京时间（2026-12-03，用户要求）
+- 用户要求：备份时间点改为北京时间，格式 YYYY-MM-DD HH:MM:SS。ask_user_question 确认「文件名和显示都改」。
+- client.js 新增 beijingTime(input,sep)（UTC+8，sep='-' 用于文件名）、parseBackupStamp（兼容新北京时间 'YYYY-MM-DD HH-mm-ss' 与旧 UTC 'YYYY-MM-DDTHH-mm-ss-SSSZ'）、formatBackupTime（ISO/文件名 stamp 统一转北京时间显示）。
+- 文件名 stamp 由 new Date().toISOString().replace(/[:.]/g,'-') 改为 beijingTime(now,'-')（如 novel-reader-books-2026-12-03 14-09-17.json）；备份完成提示、上次备份时间、批次标签、文件行时间全部走北京时间。
+- cleanupOldBackups 用 parseBackupStamp 统一解析批次 key（新旧格式均可）；index.js BACKUP_FILE_RE 增加北京时间格式分支、handleBackupList 把新 stamp 转成带 +08:00 的 ISO，旧 UTC 文件名仍兼容。
+- 验证：node --check 两文件 + JSON.parse 两 locale 通过；独立脚本校验北京时间转换/解析/白名单 5 种文件名全 PASS。
+- **注意**：index.js 是宿主半，须完全重启 DSH 客户端才生效；若只刷新页面，新北京时间文件名会被旧白名单拒绝保存。旧备份文件（UTC 格式）仍可正常识别、恢复、删除。
+
+
+
+
+
+## 2026-12-03 发布准备：v1.4.0（用户 m00034 请求）
+**需求**：①新增 1.4 版本说明、补版本描述、换最新截图；②代码发布到 GitHub；③插件发布到 npm。
+**决策**：版本号升到 1.4.0；截图重截当前最新界面；npm 由用户在交互终端自行发布（本机 token E401 失效）。
+**完成项**
+- [x] 版本号：package.json 1.3.0→1.4.0，description 补 1.4.0 功能；README 安装示例 1.3.0→1.4.0 并加版本说明
+- [x] README：功能特性重写数据备份（三类/保留策略/北京时间）与设置面板（两栏 8 tab）；locale 数 194→214；使用速览、隐私同步；顶部加 v1.4.0 提示
+- [x] 文档：PUBLISH.md 重写为 v1.4.0 发布流程（状态/npm/GitHub/市场 PR/校验）；dsh-catalog-entry.yml 中英文描述补 1.4.0
+- [x] 截图：docs/screenshot-1.png 重截阅读区（含切章导航、1/233章 · 1/78页），docs/screenshot-2.png 重截数据备份 tab（北京时间 14:08:15、三类标签、保留策略/清空全部）——通过 DSH 窗口 AX 操作 + macOS screencapture 完成
+- [x] 校验：node --check client.js/index.js、JSON.parse 三文件、npm pack --dry-run（1.4.0 tarball 28 文件）全通过
+- [ ] GitHub：待 git add -A / commit / push origin main
+- [ ] npm：待用户交互终端 npm publish --access public
+**说明**：本机无 gh CLI/GITHUB_TOKEN，市场 PR 需浏览器手动或用户提供 token；npm token E401 失效且不交互 shell 遇 EOTP 会遮授权链接，故由用户自发布。

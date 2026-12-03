@@ -7,13 +7,16 @@ window.__ModuleLoader__.load({
     const { useState, useEffect, useMemo, useRef } = React;
 
     const NS = '@local/dsh-novel-reader';
-    const STORE_KEY = NS + ':state';
+    const STORE_KEY = NS + ':state'; // 旧版统一状态键，仅用于启动时迁移
+    const UI_KEY = NS + ':ui'; // 配置域：样式 / 位置 / 钉住状态
+    const PROGRESS_KEY = NS + ':progress'; // 进度域：书号 / 章节 / 页码（与书籍、配置彻底分离）
     const TEXT_KEY = NS + ':text'; // 全文单独存：大文件下翻页只写轻量元数据，避免每页重复序列化整本小说
     const PROFILES_KEY = NS + ':profiles'; // 多套样式配置：{ 名称: style对象 }
     const DB_NAME = 'dsh-novel-reader'; // IndexedDB：本地书架（元数据 + 正文）
     const SOURCES_KEY = NS + ':sources'; // 用户自填书源，存 JSON 数组
     const HIDDEN_KEY = NS + ':hidden-sources'; // 用户删除的社区书源 id，重启后仍生效
     const SEARCH_KEY = NS + ':search'; // 搜索偏好：{ concurrency, sourceIds }；sourceIds 为 null 表示按默认全选
+    const BACKUP_KEY = NS + ':backup'; // 备份偏好：{ interval, lastAt }；interval 毫秒，0 = 关闭
     const MAX_BOOK_TEXT = 2000000; // 单本正文上限，防止异常页面撑爆本地存储
     const BUILTIN_SOURCES = [
       { id: 'daizhige', name: '殆知阁（公版古典）' },
@@ -65,7 +68,7 @@ window.__ModuleLoader__.load({
         prevChapter: 'Prev ch.', nextChapter: 'Next ch.', prevPage: '‹', nextPage: '›',
         chapterPlaceholder: 'Select a chapter',
         noBook: 'No book imported', importHint: 'Click Import txt or drop a .txt file here (UTF-8 / GBK)',
-        settingsTitle: 'Reading settings', followInput: 'Follow input style',
+        settingsTitle: 'Reading settings', followInput: 'Follow input style', styleManage: 'Style manager',
         followInputHint: 'Match the input box size, colors and font',
         panelStyleGroup: 'Appearance', readerStyleGroup: 'Reading area',
         panelGroup: 'Settings panel style', readerGroup: 'Reading area style',
@@ -132,14 +135,37 @@ window.__ModuleLoader__.load({
         editLabel: 'Edit', deleteLabel: 'Delete', sourceNameFallback: 'Source {n}',
         sourceSaved: 'Saved {n} custom source(s)', sourceSaveFailed: 'Save failed: {msg}', sourceDeleted: 'Deleted: {name}',
         confirmDeleteSource: 'Delete source "{name}"?', confirmDeleteCommunity: 'Delete community source "{name}"?',
+        sourceSelectAll: 'All', sourceSelectNone: 'None', sourceSelectInvalid: 'Select invalid',
+        sourceBatchDelete: '🗑 Delete ({n})', sourceBatchDone: 'Deleted {n} source(s)', sourceBatchNone: 'No source selected',
+        confirmBatchDelete: 'Delete {n} selected source(s)? Custom sources are removed; community sources are hidden.',
+        sourceHealthRun: '🩺 Check all', sourceHealthHint: 'Checks search → contents → text for each source; ~12s each.',
+        sourceCheckBadge: { ok: '✔', partial: '△', unknown: '?', fail: '✕' },
         loadingChapter: 'Loading this chapter…', reloadChapter: 'Reload chapter', onlineTag: ' · online', wordsWan: '0k words',
+        backupGroup: 'Data backup', backupDirHint: 'Backups are saved to ~/.dsh/novel-reader-backups/ on this computer.',
+        settingsTabSearch: 'Search settings', backupConfig: 'Backup config', backupProgress: 'Backup progress', backupBooks: 'Backup books',
+        backupRestoreAll: 'Restore all', backupUnchanged: 'Books unchanged, skipped',
+        backupKindHint: 'Each backup creates 3 files: config (styles, sources & settings), progress (current book & chapter position), books (full text in library).',
+        backupKindConfig: 'Config', backupKindProgress: 'Progress', backupKindBooks: 'Books', backupKindAll: 'Legacy',
+        backupNow: '💾 Back up now', backupBusy: 'Backing up…', backupDone: 'Backup saved: {name}',
+        backupFailed: 'Backup failed: {msg}', backupInterval: 'Auto backup',
+        backupIntervalOff: 'Off', backupIntervalHour: 'Every hour', backupInterval6h: 'Every 6 hours', backupIntervalDay: 'Every day',
+        backupIntervalHint: 'Runs while DSH is open; missed runs are made up at next launch.',
+        backupHistory: 'History', backupHistoryEmpty: 'No backups yet',
+        backupRestore: 'Restore', backupDelete: 'Delete', backupRestoring: 'Restoring…',
+        backupRestored: 'Restored: {name}. Refresh the window to apply.',
+        backupConfirmRestore: 'Restore "{name}"? This replaces the current bookshelf, all text and reading progress.',
+        backupConfirmDelete: 'Delete backup "{name}"?', backupDeleted: 'Backup deleted',
+        backupAutoLabel: ' (auto)', backupLastAt: 'Last: {t}', backupNever: 'Never backed up',
+        backupKeepDays: 'Keep backups for', backupKeepForever: 'Forever', backupKeepDayUnit: ' days',
+        backupCleanDone: 'Cleaned {n} old backup(s)', backupDeleteAll: 'Delete all backups', backupDeleteBatch: 'Delete batch',
+        backupConfirmDeleteBatch: 'Delete all backups in this batch?', backupConfirmDeleteAll: 'Delete ALL backups? This cannot be undone.',
       },
       zh: {
         name: '小说', import: '导入 txt', importing: '导入中…', settings: '设置', close: '收起',
         prevChapter: '上一章', nextChapter: '下一章', prevPage: '‹', nextPage: '›',
         chapterPlaceholder: '选择章节',
         noBook: '尚未导入小说', importHint: '点击「导入 txt」或把 .txt 文件拖到这里（支持 UTF-8 / GBK）',
-        settingsTitle: '阅读设置', followInput: '跟随输入框样式',
+        settingsTitle: '阅读设置', followInput: '跟随输入框样式', styleManage: '样式管理',
         followInputHint: '自动匹配输入框的尺寸、配色和字体',
         panelStyleGroup: '外观', readerStyleGroup: '阅读区域',
         panelGroup: '设置面板样式', readerGroup: '阅读区样式',
@@ -206,7 +232,30 @@ window.__ModuleLoader__.load({
         editLabel: '编辑', deleteLabel: '删除', sourceNameFallback: '书源 {n}',
         sourceSaved: '已保存，共 {n} 个自定义书源', sourceSaveFailed: '保存失败：{msg}', sourceDeleted: '已删除：{name}',
         confirmDeleteSource: '确定删除书源「{name}」？', confirmDeleteCommunity: '确定删除社区书源「{name}」？',
+        sourceSelectAll: '全选', sourceSelectNone: '全不选', sourceSelectInvalid: '全选无效',
+        sourceBatchDelete: '🗑 批量删除（{n}）', sourceBatchDone: '已删除 {n} 个书源', sourceBatchNone: '没有选中书源',
+        confirmBatchDelete: '确定删除选中的 {n} 个书源？自定义源会被移除，社区源会被隐藏。',
+        sourceHealthRun: '🩺 一键探测', sourceHealthHint: '逐源检查搜索→目录→正文，每个源约 12 秒。',
+        sourceCheckBadge: { ok: '✔', partial: '△', unknown: '?', fail: '✕' },
         loadingChapter: '正在加载本章…', reloadChapter: '重新加载本章', onlineTag: ' · 在线', wordsWan: ' 万字',
+        backupGroup: '数据备份', backupDirHint: '备份保存在本机 ~/.dsh/novel-reader-backups/ 目录。',
+        settingsTabSearch: '搜索设置', backupConfig: '备份配置', backupProgress: '备份进度', backupBooks: '备份书籍',
+        backupRestoreAll: '全量恢复', backupUnchanged: '书籍备份无变化，已跳过',
+        backupKindHint: '每次备份生成 3 个文件：配置（样式/书源/设置）、进度（当前书籍与章节位置）、书籍（书架全部正文）。',
+        backupKindConfig: '配置', backupKindProgress: '进度', backupKindBooks: '书籍', backupKindAll: '旧格式',
+        backupNow: '💾 立即备份', backupBusy: '备份中…', backupDone: '备份完成：{name}',
+        backupFailed: '备份失败：{msg}', backupInterval: '自动备份',
+        backupIntervalOff: '关闭', backupIntervalHour: '每小时', backupInterval6h: '每 6 小时', backupIntervalDay: '每天',
+        backupIntervalHint: '仅在 DSH 运行时执行；错过的时间会在下次启动时补备份一次。',
+        backupHistory: '历史备份', backupHistoryEmpty: '暂无备份',
+        backupRestore: '恢复', backupDelete: '删除', backupRestoring: '恢复中…',
+        backupRestored: '已恢复：{name}。刷新窗口后生效。',
+        backupConfirmRestore: '确定恢复「{name}」？当前书架、全部正文与阅读进度将被替换。',
+        backupConfirmDelete: '确定删除备份「{name}」？', backupDeleted: '备份已删除',
+        backupAutoLabel: '（自动）', backupLastAt: '上次：{t}', backupNever: '尚未备份',
+        backupKeepDays: '备份保留', backupKeepForever: '永久', backupKeepDayUnit: ' 天',
+        backupCleanDone: '已清理 {n} 份旧备份', backupDeleteAll: '清空全部', backupDeleteBatch: '删除整批',
+        backupConfirmDeleteBatch: '确定删除该批次的全部备份？', backupConfirmDeleteAll: '确定清空所有备份？此操作不可恢复。',
       },
     };
 
@@ -355,6 +404,7 @@ window.__ModuleLoader__.load({
         }
 
         const searchPrefs = loadSearchPrefs();
+        const backupPrefs = loadBackupPrefs();
         const store = createStore({
           open: false, pinned: false, book: null, chapterIndex: 0, pageIndex: 0,
           style: { ...DEFAULT_STYLE }, pos: null, settingsOpen: false, notice: '',
@@ -366,8 +416,11 @@ window.__ModuleLoader__.load({
           searchSettingsOpen: false, searchDone: 0, searchTotal: 0, searchFailed: 0, searchHits: 0,
           editingSource: null, // { index, json }：书源编辑框状态；index>=0 编辑，-1 新增
           activeSourceId: 'daizhige', customSources: loadCustomSources(),
-          communitySources: [], healthBusy: false, healthMsg: '',
+          communitySources: [], healthBusy: false, healthMsg: '', selectedSources: [],
           sourcesRaw: loadCustomRaw() || JSON.stringify([SAMPLE_SOURCE], null, 2),
+          backupInterval: backupPrefs.interval, backupLastAt: backupPrefs.lastAt, backupKeepDays: backupPrefs.keepDays,
+          backupBusy: false, backupHistory: [], backupDir: '',
+          settingsTab: 'panel', // 设置页左侧目录选中项
         });
         // 点击图标打开；未钉住时鼠标移出阅读区即收起，需重新点击图标才能再次打开。
         // 钉住后只能点工具栏「收起」关闭，移出不会收起。
@@ -474,7 +527,7 @@ window.__ModuleLoader__.load({
                 chapterIndex: idx, pageIndex: same ? st.pageIndex : 0, panelView: 'read',
                 textVersion: (st.textVersion || 0) + 1,
               });
-              persist();
+              persistProgress();
               if (!chapterText) await loadChapter(idx);
               return;
             }
@@ -490,7 +543,7 @@ window.__ModuleLoader__.load({
               panelView: 'read',
               textVersion: (st.textVersion || 0) + 1,
             });
-            persist();
+            persistProgress();
           } catch (e) { store.set({ notice: (e && e.message) || '打开失败' }); }
         }
         // ---- 下载任务取消 ----
@@ -634,7 +687,7 @@ window.__ModuleLoader__.load({
             if (st.book && st.book.id === id) {
               fullText = '';
               store.set({ book: null, chapterIndex: 0, pageIndex: 0, panelView: 'shelf', textVersion: (st.textVersion || 0) + 1 });
-              persist();
+              persistProgress();
             }
             await refreshBooks();
             // 清掉可能残留的进度显示
@@ -659,6 +712,287 @@ window.__ModuleLoader__.load({
           if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || ('请求失败：HTTP ' + res.status));
           return data;
         }
+
+        // ---- 数据备份：localStorage 六键 + IndexedDB meta/texts 全量 → 宿主写 JSON 到 DSH 数据目录 ----
+        const BACKUP_INTERVALS = [
+          { ms: 0, key: 'backupIntervalOff' },
+          { ms: 60 * 60 * 1000, key: 'backupIntervalHour' },
+          { ms: 6 * 60 * 60 * 1000, key: 'backupInterval6h' },
+          { ms: 24 * 60 * 60 * 1000, key: 'backupIntervalDay' },
+        ];
+        const BACKUP_FORMAT = 'dsh-novel-reader-backup';
+        let backupTimer = null;
+        let backupBusy = false;
+
+        /** 三类备份数据收集：config / progress / books 各自独立，互不混装。 */
+        const CONFIG_STORAGE_KEYS = [UI_KEY, PROFILES_KEY, SOURCES_KEY, HIDDEN_KEY, SEARCH_KEY, BACKUP_KEY];
+        const BACKUP_KINDS = ['config', 'progress', 'books'];
+
+        function loadBackupPrefs() {
+          try {
+            const d = JSON.parse(localStorage.getItem(BACKUP_KEY) || 'null');
+            const ms = d && Number(d.interval);
+            const KEEP_DAYS = [1, 3, 7, 30, 0];
+            const kd = d && Number(d.keepDays);
+            return {
+              interval: BACKUP_INTERVALS.some(x => x.ms === ms) ? ms : 24 * 60 * 60 * 1000,
+              lastAt: d && Number(d.lastAt) > 0 ? Number(d.lastAt) : 0,
+              keepDays: KEEP_DAYS.includes(kd) ? kd : 1, // 默认保留 1 天；0 = 永久
+            };
+          } catch (e) { return { interval: 24 * 60 * 60 * 1000, lastAt: 0, keepDays: 1 }; }
+        }
+        function saveBackupPrefs(patch) {
+          const st = store.get();
+          const next = {
+            interval: patch.interval !== undefined ? patch.interval : st.backupInterval,
+            lastAt: patch.lastAt !== undefined ? patch.lastAt : st.backupLastAt,
+            keepDays: patch.keepDays !== undefined ? patch.keepDays : st.backupKeepDays,
+          };
+          try { localStorage.setItem(BACKUP_KEY, JSON.stringify(next)); } catch (e) { /* 存储不可用 */ }
+          store.set({ backupInterval: next.interval, backupLastAt: next.lastAt });
+        }
+
+        /** 按类型收集备份数据：config=配置键，progress=进度键，books=IndexedDB 两表。 */
+        async function collectBackupData(kind) {
+          const storage = {};
+          const keys = kind === 'config' ? CONFIG_STORAGE_KEYS : kind === 'progress' ? [PROGRESS_KEY] : [];
+          for (const key of keys) {
+            try { const v = localStorage.getItem(key); if (v != null) storage[key] = v; } catch (e) { /* 忽略不可用键 */ }
+          }
+          const meta = kind === 'books' ? await dbAll('meta') : [];
+          const texts = kind === 'books' ? await dbAll('texts') : [];
+          // 旧版整本正文键：只在 config 备份里保留，供旧格式恢复兼容
+          if (kind === 'config') { try { const v = localStorage.getItem(TEXT_KEY); if (v != null) storage[TEXT_KEY] = v; } catch (e) { /* 忽略 */ } }
+          return { format: BACKUP_FORMAT, version: 2, kind, exportedAt: new Date().toISOString(), storage, meta, texts };
+        }
+        /** 书籍指纹：meta 与 texts 全部记录的 id + updatedAt + chars + 正文长度聚合，变化才重写 books 备份。 */
+        async function booksFingerprint() {
+          const [meta, texts] = await Promise.all([dbAll('meta'), dbAll('texts')]);
+          const parts = [];
+          for (const row of meta) parts.push('m:' + row.id + ':' + (row.updatedAt || '') + ':' + (row.chars || ''));
+          for (const row of texts) parts.push('t:' + row.id + ':' + String(row.text || '').length);
+          return parts.sort().join('|');
+        }
+        /** 北京时间（UTC+8）：输入毫秒或日期 → 'YYYY-MM-DD HH:MM:SS'；sep 非冒号时替换时间分隔符（用于文件名）。 */
+        function beijingTime(input, sep) {
+          const ms = (typeof input === 'number' ? input : new Date(input).getTime()) + 8 * 3600 * 1000;
+          const core = new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
+          return sep && sep !== ':' ? core.replace(/:/g, sep) : core;
+        }
+        /** 解析备份时间戳：新北京时间 'YYYY-MM-DD HH-MM-SS' / 旧 UTC 'YYYY-MM-DDTHH-mm-ss-SSSZ' → 毫秒。 */
+        function parseBackupStamp(stamp) {
+          let m = /^(\d{4}-\d{2}-\d{2}) (\d{2})-(\d{2})-(\d{2})$/.exec(String(stamp));
+          if (m) return Date.parse(m[1] + 'T' + m[2] + ':' + m[3] + ':' + m[4] + '+08:00');
+          m = /^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/.exec(String(stamp));
+          if (m) return Date.parse(m[1] + 'T' + m[2] + ':' + m[3] + ':' + m[4] + '.' + m[5] + 'Z');
+          return NaN;
+        }
+        /** 备份时间显示：已是北京时间字符串直接显示，兼容旧 ISO 与文件名 stamp。 */
+        function formatBackupTime(value) {
+          const v = String(value);
+          if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(v)) return v.slice(0, 19);
+          const ts = isFinite(Date.parse(v)) ? Date.parse(v) : parseBackupStamp(v);
+          return isFinite(ts) ? beijingTime(ts) : v.slice(0, 19);
+        }
+        function backupName(kind, at) {
+          // at 为北京时间 stamp（YYYY-MM-DD HH-MM-SS），直接拼入文件名
+          return 'novel-reader-' + kind + '-' + String(at) + '.json';
+        }
+        /** 找最近一份 books 备份的指纹；自动备份时无变化则跳过写入，节省空间。 */
+        async function lastBooksFingerprint() {
+          // backupHistory 是分组后的批次数组（无 name 字段），需从每批的 files 里找 books 文件；
+          // 批次已按时间戳倒序，取第一个命中即最新。
+          let hit = null;
+          for (const batch of (store.get().backupHistory || [])) {
+            const f = (batch.files || []).find(x => /^novel-reader-books-/.test(x.name));
+            if (f) { hit = f; break; }
+          }
+          if (!hit) return { name: null, fp: '' };
+          try {
+            const r = await hostCall('backup/restore', { name: hit.name });
+            const d = r.data;
+            return { name: hit.name, fp: d && d.fingerprint ? d.fingerprint : '' };
+          } catch (e) { return { name: hit.name, fp: '' }; }
+        }
+        /** 备份一次；auto=true 时静默失败并跳过无变化的 books；全量（all=true）强制重写三份。 */
+        async function runBackup(auto, all, kindsOverride) {
+          if (backupBusy) return;
+          backupBusy = true;
+          if (!auto) store.set({ backupBusy: true, notice: tr('backupBusy') });
+          const saveOne = async (kind, name, data) => {
+            await hostCall('backup/save', { name, data });
+          };
+          try {
+            const now = Date.now();
+            const stamp = beijingTime(now, '-');
+            const displayAt = beijingTime(now);
+            const kinds = kindsOverride ? [kindsOverride] : (all || auto) ? BACKUP_KINDS.slice() : [BACKUP_KINDS[0]];
+            let fingerprint = '';
+            if (auto && !kindsOverride) {
+              fingerprint = await booksFingerprint();
+              const last = await lastBooksFingerprint();
+              if (last.fp && last.fp === fingerprint) {
+                const i = kinds.indexOf('books');
+                if (i >= 0) kinds.splice(i, 1); // 书籍无变化只跳过 books，配置与进度仍备份
+              }
+            }
+            for (const kind of kinds) {
+              const data = await collectBackupData(kind);
+              if (kind === 'books') { if (!fingerprint) fingerprint = await booksFingerprint(); data.fingerprint = fingerprint; }
+              await saveOne(kind, backupName(kind, stamp), data);
+            }
+            saveBackupPrefs({ lastAt: now });
+            if (!auto) store.set({ notice: kinds.length ? t('backupDone', { name: displayAt }) : tr('backupUnchanged') });
+            await loadBackupHistory();
+            const cleaned = await cleanupOldBackups(); // 每次备份后按保留天数清理过期批次
+            if (auto) scheduleBackup(); // 自动备份后安排下一次
+            else if (cleaned) store.set({ notice: t('backupDone', { name: displayAt }) + ' · ' + t('backupCleanDone', { n: cleaned }) });
+            return true;
+          } catch (e) {
+            if (!auto) store.set({ notice: t('backupFailed', { msg: (e && e.message) || e }) });
+            if (auto) scheduleBackup(); // 自动备份失败也要安排下一次，避免定时任务停摆
+          } finally {
+            backupBusy = false;
+            store.set({ backupBusy: false });
+          }
+        }
+        /** 链式 setTimeout：按 lastAt + interval 算下次时间；错过的在启动时立即补一次。 */
+        function scheduleBackup() {
+          if (backupTimer) { clearTimeout(backupTimer); backupTimer = null; }
+          const interval = store.get().backupInterval;
+          if (!interval) return;
+          const last = store.get().backupLastAt || 0;
+          const due = last + interval;
+          const delay = due <= Date.now() ? 0 : Math.min(due - Date.now(), 2147483647);
+          backupTimer = setTimeout(() => {
+            backupTimer = null;
+            runBackup(true);
+          }, delay);
+        }
+        /** 历史按批次分组：同时间戳的 config/progress/books 为一组；旧 v1 单文件也成一组。 */
+        function groupBackupHistory(items) {
+          const byKey = new Map();
+          for (const item of items || []) {
+            const m = /^novel-reader-(config|progress|books)-(.+)\.json$/.exec(item.name);
+            const key = m ? m[2] : item.name;
+            if (!byKey.has(key)) byKey.set(key, { key, label: item.createdAt || key, names: [], files: [] });
+            const g = byKey.get(key);
+            g.names.push(item.name);
+            g.files.push({ name: item.name, kind: m ? m[1] : 'all', createdAt: item.createdAt });
+          }
+          return Array.from(byKey.values()).sort((a, b) => b.key.localeCompare(a.key));
+        }
+        async function loadBackupHistory() {
+          try {
+            const data = await hostCall('backup/list', {});
+            const items = data.items || [];
+            store.set({ backupHistory: groupBackupHistory(items), backupDir: data.directory || '' });
+          } catch (e) { store.set({ backupHistory: [], backupDir: '' }); }
+        }
+        /** 恢复单份：按 kind 只动对应数据域，不跨界。旧 v1 无 kind 时按 v1 兼容路径处理。 */
+        async function restoreOne(name) {
+          const d = (await hostCall('backup/restore', { name })).data;
+          if (!d || d.format !== BACKUP_FORMAT) throw new Error(tr('backupFailed').replace('{msg}', '格式不正确'));
+          if (d.version === 2 && BACKUP_KINDS.includes(d.kind)) {
+            if (d.kind === 'config') {
+              for (const key of CONFIG_STORAGE_KEYS) {
+                try { if (d.storage && d.storage[key] != null) localStorage.setItem(key, d.storage[key]); else localStorage.removeItem(key); } catch (e) { /* 忽略 */ }
+              }
+            } else if (d.kind === 'progress') {
+              try { if (d.storage && d.storage[PROGRESS_KEY] != null) localStorage.setItem(PROGRESS_KEY, d.storage[PROGRESS_KEY]); else localStorage.removeItem(PROGRESS_KEY); } catch (e) { /* 忽略 */ }
+            } else if (d.kind === 'books') {
+              await dbRun('meta', 'readwrite', os => os.clear());
+              await dbRun('texts', 'readwrite', os => os.clear());
+              for (const row of (d.meta || [])) await dbPut('meta', row);
+              for (const row of (d.texts || [])) await dbPut('texts', row);
+            }
+            return;
+          }
+          // 旧 v1：全量格式，按新域边界拆分落盘（含旧 :state 的迁移）
+          if (!Array.isArray(d.meta) || !Array.isArray(d.texts)) throw new Error(tr('backupFailed').replace('{msg}', '格式不正确'));
+          await dbRun('meta', 'readwrite', os => os.clear());
+          await dbRun('texts', 'readwrite', os => os.clear());
+          for (const row of d.meta) await dbPut('meta', row);
+          for (const row of d.texts) await dbPut('texts', row);
+          const st = d.storage || {};
+          for (const key of [UI_KEY, PROGRESS_KEY, PROFILES_KEY, SOURCES_KEY, HIDDEN_KEY, SEARCH_KEY, BACKUP_KEY]) {
+            try { if (st[key] != null) localStorage.setItem(key, st[key]); else localStorage.removeItem(key); } catch (e) { /* 忽略 */ }
+          }
+          if (st[STORE_KEY]) {
+            try { localStorage.setItem(STORE_KEY, st[STORE_KEY]); } catch (e) { /* 忽略 */ }
+            migrateStateKey();
+          }
+        }
+        /** 恢复单份备份：只改对应域，保留其余数据。 */
+        async function restoreBackup(name) {
+          if (typeof window !== 'undefined' && window.confirm && !window.confirm(t('backupConfirmRestore', { name }))) return;
+          store.set({ backupBusy: true, notice: tr('backupRestoring') });
+          try {
+            await restoreOne(name);
+            store.set({ notice: t('backupRestored', { name }), backupBusy: false });
+            hydrate().catch(() => {});
+          } catch (e) {
+            store.set({ notice: t('backupFailed', { msg: (e && e.message) || e }), backupBusy: false });
+          }
+        }
+        /** 全量恢复：按批次（同时间戳）三份依次还原；旧 v1 单文件直接走兼容路径。 */
+        async function restoreBatch(batch) {
+          if (typeof window !== 'undefined' && window.confirm && !window.confirm(t('backupConfirmRestore', { name: batch.label }))) return;
+          store.set({ backupBusy: true, notice: tr('backupRestoring') });
+          try {
+            for (const name of batch.names) await restoreOne(name);
+            store.set({ notice: t('backupRestored', { name: batch.label }), backupBusy: false });
+            hydrate().catch(() => {});
+          } catch (e) {
+            store.set({ notice: t('backupFailed', { msg: (e && e.message) || e }), backupBusy: false });
+          }
+        }
+        async function deleteBackup(name) {
+          if (typeof window !== 'undefined' && window.confirm && !window.confirm(t('backupConfirmDelete', { name }))) return;
+          try {
+            await hostCall('backup/delete', { name });
+            store.set({ notice: tr('backupDeleted') });
+            await loadBackupHistory();
+          } catch (e) { store.set({ notice: t('backupFailed', { msg: (e && e.message) || e }) }); }
+        }
+        /** 删除整个批次（同时间戳的三份）；silent=true 为自动清理，不弹确认、不改提示。 */
+        async function deleteBatch(batch, silent) {
+          const names = (batch.names || []).slice();
+          if (!names.length) return 0;
+          if (!silent && typeof window !== 'undefined' && window.confirm && !window.confirm(t('backupConfirmDeleteBatch', { name: batch.label }))) return 0;
+          let n = 0;
+          for (const name of names) {
+            try { await hostCall('backup/delete', { name }); n++; } catch (e) { /* 单份失败不影响其余 */ }
+          }
+          await loadBackupHistory();
+          if (!silent) store.set({ notice: t('backupCleanDone', { n }) });
+          return n;
+        }
+        /** 清空全部备份。 */
+        async function deleteAllBackups() {
+          if (typeof window !== 'undefined' && window.confirm && !window.confirm(tr('backupConfirmDeleteAll'))) return;
+          const names = (store.get().backupHistory || []).reduce((a, b) => a.concat(b.names || []), []);
+          let n = 0;
+          for (const name of names) {
+            try { await hostCall('backup/delete', { name }); n++; } catch (e) { /* 忽略 */ }
+          }
+          store.set({ notice: t('backupCleanDone', { n }) });
+          await loadBackupHistory();
+        }
+        /** 每次备份后按保留天数清理过期批次；keepDays=0 表示永久，不清理。返回清理份数。 */
+        async function cleanupOldBackups() {
+          const keepDays = store.get().backupKeepDays || 0;
+          if (!keepDays) return 0;
+          const cutoff = Date.now() - keepDays * 24 * 60 * 60 * 1000;
+          let n = 0;
+          for (const batch of (store.get().backupHistory || [])) {
+            // 批次 key 为文件名时间戳（新北京时间 / 旧 UTC）；无法解析则跳过，避免误删
+            const ts = parseBackupStamp(batch.key);
+            if (isFinite(ts) && ts < cutoff) n += await deleteBatch(batch, true);
+          }
+          return n;
+        }
+
         // 被用户删除的社区书源 id（持久化，重启后仍过滤）
         function loadHiddenSources() {
           try {
@@ -699,7 +1033,7 @@ window.__ModuleLoader__.load({
             if (!r) return x;
             return { ...x, status: r.status, enabled: r.status === 'ok', stats: { search: r.search, chapters: r.chapters, contentLen: r.contentLen } };
           });
-          store.set({ communitySources: merged, healthBusy: false, healthMsg: '', notice: t('healthDone', { ok: merged.filter((x) => x.status === 'ok').length, total: merged.length }) });
+          store.set({ panelView: 'sources', communitySources: merged, healthBusy: false, healthMsg: '', notice: t('healthDone', { ok: merged.filter((x) => x.status === 'ok').length, total: merged.length }) });
         }
 
         function currentSource() {
@@ -1029,13 +1363,53 @@ window.__ModuleLoader__.load({
           if (typeof window !== 'undefined' && window.confirm && !window.confirm(t('confirmDeleteSource', { name }))) return;
           list.splice(index, 1);
           persistCustomSources(list);
-          store.set({ notice: t('sourceDeleted', { name }) });
+          store.set({ selectedSources: [], notice: t('sourceDeleted', { name }) });
         }
 
         /** 启用 / 停用社区书源（停用后自动搜索会跳过）。 */
         function toggleCommunitySource(id) {
           const list = (store.get().communitySources || []).map((x) => x.id === id ? { ...x, enabled: x.enabled === false } : x);
           store.set({ communitySources: list });
+        }
+
+        // ---- 书源批量选择 / 删除 ----
+        /** 切换一条书源的选择态。key: c:<index> 自定义 / m:<id> 社区。 */
+        function toggleSourceSelection(key) {
+          const list = store.get().selectedSources || [];
+          store.set({ selectedSources: list.includes(key) ? list.filter(x => x !== key) : [...list, key] });
+        }
+        /** 全选 / 全不选；invalidOnly=true 时只选状态为 unknown 或 fail 的社区源，以及自定义源。 */
+        function selectAllSources(mode) {
+          const st = store.get();
+          let keys;
+          if (mode === 'all') {
+            keys = [
+              ...(st.customSources || []).map((_, i) => 'c:' + i),
+              ...(st.communitySources || []).map(x => 'm:' + x.id),
+            ];
+          } else if (mode === 'invalid') {
+            // 一键探测只会探测社区源，所以「全选无效」只选社区源中未知/失败的；自定义源请手动勾选
+            keys = (st.communitySources || []).filter(x => x.status === 'unknown' || x.status === 'fail').map(x => 'm:' + x.id);
+          } else keys = [];
+          store.set({ selectedSources: keys });
+        }
+        /** 批量删除：自定义源真删；社区源加入隐藏集。内置源不参与。 */
+        function batchDeleteSources() {
+          const st = store.get();
+          const keys = st.selectedSources || [];
+          if (!keys.length) { store.set({ notice: t('sourceBatchNone') }); return; }
+          if (typeof window !== 'undefined' && window.confirm && !window.confirm(t('confirmBatchDelete', { n: keys.length }))) return;
+          const customToRemove = new Set(keys.filter(k => k.startsWith('c:')).map(k => Number(k.slice(2))));
+          const communityToRemove = new Set(keys.filter(k => k.startsWith('m:')).map(k => k.slice(2)));
+          const customs = (st.customSources || []).filter((_, i) => !customToRemove.has(i));
+          persistCustomSources(customs);
+          if (communityToRemove.size) {
+            const hidden = new Set(loadHiddenSources());
+            for (const id of communityToRemove) hidden.add(id);
+            try { localStorage.setItem(HIDDEN_KEY, JSON.stringify([...hidden])); } catch (e) { /* 忽略 */ }
+          }
+          const community = (st.communitySources || []).filter(x => !communityToRemove.has(x.id));
+          store.set({ communitySources: community, selectedSources: [], notice: t('sourceBatchDone', { n: keys.length }) });
         }
 
         /** 从本地隐藏一个社区书源（不删内置数据，只是标记 hidden 并重启后仍生效需持久化）。 */
@@ -1048,7 +1422,7 @@ window.__ModuleLoader__.load({
           hidden.add(id);
           try { localStorage.setItem(HIDDEN_KEY, JSON.stringify([...hidden])); } catch (e) { /* 忽略 */ }
           const list = (st2.communitySources || []).filter((x) => x.id !== id);
-          store.set({ communitySources: list, notice: t('sourceDeleted', { name: target.name }) });
+          store.set({ communitySources: list, selectedSources: (st2.selectedSources || []).filter(k => k !== 'm:' + id), notice: t('sourceDeleted', { name: target.name }) });
         }
 
         // 从图标向上找到真实编辑器，再读取它的矩形与计算样式（配色/字体/圆角）
@@ -1120,21 +1494,44 @@ window.__ModuleLoader__.load({
           };
         }
 
-        // 翻页只写轻量状态；正文放 IndexedDB，localStorage 只留书号和进度
-        function persist() {
+        // 配置域：样式 / 位置 / 钉住状态，只写 :ui，与进度完全分离
+        function persistConfig() {
           const s = store.get();
-          const base = {
-            style: s.style, pos: s.pos, pinned: s.pinned,
-            bookId: s.book ? s.book.id : null,
-            chapterIndex: s.chapterIndex, pageIndex: s.pageIndex,
-          };
-          try { localStorage.setItem(STORE_KEY, JSON.stringify(base)); } catch (e) { /* 存储不可用 */ }
+          try { localStorage.setItem(UI_KEY, JSON.stringify({ style: s.style, pos: s.pos, pinned: s.pinned })); } catch (e) { /* 存储不可用 */ }
+        }
+        // 进度域：书号 / 章节 / 页码，只写 :progress；恢复备份时即使书不在书架也保留数据
+        function persistProgress() {
+          const s = store.get();
+          try { localStorage.setItem(PROGRESS_KEY, JSON.stringify({ bookId: s.book ? s.book.id : null, chapterIndex: s.chapterIndex, pageIndex: s.pageIndex })); } catch (e) { /* 存储不可用 */ }
+        }
+        /** 启动迁移：旧 :state 拆成 :ui（样式/位置/钉住）+ :progress（进度），随后删旧键。 */
+        function migrateStateKey() {
+          let old = null;
+          try {
+            const raw = localStorage.getItem(STORE_KEY);
+            if (raw) old = JSON.parse(raw);
+          } catch (e) { old = null; }
+          if (!old || typeof old !== 'object') return null;
+          try {
+            if (old.style != null || old.pos != null || old.pinned != null) {
+              const ui = { style: old.style || { ...DEFAULT_STYLE }, pos: old.pos || null, pinned: !!old.pinned };
+              localStorage.setItem(UI_KEY, JSON.stringify(ui));
+            }
+            if (old.bookId !== undefined || old.chapterIndex !== undefined || old.pageIndex !== undefined) {
+              localStorage.setItem(PROGRESS_KEY, JSON.stringify({ bookId: old.bookId || null, chapterIndex: old.chapterIndex || 0, pageIndex: old.pageIndex || 0 }));
+            }
+            localStorage.removeItem(STORE_KEY);
+          } catch (e) { /* 存储不可用：保留旧键，下次再试 */ }
+          return old;
         }
         // 启动：恢复样式与上次在读的书；旧版把整本正文塞 localStorage 的数据顺带迁移进书库
         async function hydrate() {
-          let saved = null;
-          try { const raw = localStorage.getItem(STORE_KEY); if (raw) saved = JSON.parse(raw); } catch (e) { saved = null; }
-          if (saved && saved.style) store.set({ style: { ...DEFAULT_STYLE, ...saved.style }, pos: null, pinned: !!saved.pinned });
+          const ui = (() => { try { const d = JSON.parse(localStorage.getItem(UI_KEY) || 'null'); return d && typeof d === 'object' ? d : null; } catch (e) { return null; } })();
+          const progress = (() => { try { const d = JSON.parse(localStorage.getItem(PROGRESS_KEY) || 'null'); return d && typeof d === 'object' ? d : null; } catch (e) { return null; } })();
+          const old = migrateStateKey();
+          const cfg = ui || old;
+          const saved = progress || old;
+          if (cfg && cfg.style) store.set({ style: { ...DEFAULT_STYLE, ...cfg.style }, pos: cfg.pos || null, pinned: !!cfg.pinned });
           try { await refreshBooks(); } catch (e) { /* 书库不可用时仍可继续导入 */ }
           try { await loadCommunitySources(); } catch (e) { /* 社区源不可用时忽略 */ }
           let activeId = (saved && saved.bookId) || null;
@@ -1261,7 +1658,7 @@ window.__ModuleLoader__.load({
               const d = dragRef.current; if (!d) return;
               store.set({ pos: { x: Math.max(0, e.clientX - d.dx), y: Math.max(0, e.clientY - d.dy) } });
             }
-            function up() { setDragging(false); dragActive = false; dragRef.current = null; persist(); }
+            function up() { setDragging(false); dragActive = false; dragRef.current = null; persistConfig(); }
             document.addEventListener('mousemove', move);
             document.addEventListener('mouseup', up);
             return () => { document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); };
@@ -1280,7 +1677,7 @@ window.__ModuleLoader__.load({
             }
             function up() {
               resizeRef.current = null; setResizing(false); dragActive = false;
-              persist(); // 缩放结束自动保存样式，下次打开无需重设
+              persistConfig(); // 缩放结束自动保存样式，下次打开无需重设
             }
             document.addEventListener('mousemove', move);
             document.addEventListener('mouseup', up);
@@ -1330,7 +1727,7 @@ window.__ModuleLoader__.load({
             const next = pageIndex + delta;
             if (next < 0) { goChapter(-1); return; }
             if (next >= pageCount) { goChapter(1); return; }
-            store.set({ pageIndex: next }); persist();
+            store.set({ pageIndex: next }); persistProgress();
           }
           function goChapter(delta) {
             if (!s.book) return;
@@ -1338,7 +1735,7 @@ window.__ModuleLoader__.load({
             if (next < 0 || next >= s.book.chapters.length) return;
             if (s.book.online) { chapterText = ''; store.set({ chapterIndex: next, pageIndex: 0, textVersion: (s.textVersion || 0) + 1 }); }
             else store.set({ chapterIndex: next, pageIndex: 0 });
-            persist();
+            persistProgress();
           }
           // 打开/关闭章节弹层：打开时量出按钮位置，弹层固定在按钮上方（不受面板裁剪）
           function toggleChapterMenu() {
@@ -1448,7 +1845,7 @@ window.__ModuleLoader__.load({
             panelRadiusValue: Math.round(parseFloat(eff.radius) || 0), panelBorderVisible: st.panelBorderVisible !== false,
           };
           function updateStyle(patch) {
-            store.set({ style: { ...store.get().style, ...patch } }); persist();
+            store.set({ style: { ...store.get().style, ...patch } }); persistConfig();
           }
           // 数字输入框统一样式（宽/高用），必须在 return 之前定义避免 TDZ
           const numberInputStyle = {
@@ -1509,7 +1906,7 @@ window.__ModuleLoader__.load({
               saveSearchPrefs({ sourceIds: ids });
             };
             const mark = (st2) => (st2 === 'ok' ? '✔' : (st2 === 'partial' ? '△' : '?'));
-            return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, padding: '6px 0', borderTop: '1px solid rgba(128,128,128,0.25)', borderBottom: '1px solid rgba(128,128,128,0.25)' } },
+            return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, padding: '6px 0', flex: 1, minHeight: 0, borderTop: '1px solid rgba(128,128,128,0.25)', borderBottom: '1px solid rgba(128,128,128,0.25)' } },
               h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, flexWrap: 'wrap' } },
                 h('span', { style: { opacity: 0.8 } }, tr('searchConcurrency')),
                 h('input', {
@@ -1523,7 +1920,7 @@ window.__ModuleLoader__.load({
                 h('button', { type: 'button', onClick: () => saveSearchPrefs({ sourceIds: null }), style: { ...smallBtn, fontSize: 11 } }, tr('searchResetDefault'))
               ),
               h('div', { style: { fontSize: 11, opacity: 0.7 } }, t('searchSourcesCount', { n: pick.size, m: all.length })),
-              h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2, maxHeight: 150, overflowY: 'auto' } },
+              h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2, flex: 1, minHeight: 0, overflowY: 'auto' } },
                 all.map(src2 => h('label', { key: src2.id, style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' } },
                   h('input', { type: 'checkbox', checked: pick.has(src2.id), onChange: () => toggle(src2.id) }),
                   h('span', null, mark(src2.status) + ' ' + src2.name),
@@ -1541,8 +1938,8 @@ window.__ModuleLoader__.load({
               h('div', { style: viewHeader },
                 toolBtn('← ' + tr('back'), backToRead),
                 h('span', { style: { flex: 1, fontWeight: 600 } }, tr('searchTitle')),
-                toolBtn(tr('manageSources'), () => store.set({ panelView: 'sources' })),
-                toolBtn(s.healthBusy ? (s.healthMsg || t('healthBusy')) : t('healthRun'), () => runHealth(), s.healthBusy),
+                toolBtn(tr('manageSources'), () => store.set({ settingsOpen: true, settingsTab: 'sources', panelView: 'read' })),
+                toolBtn(s.healthBusy ? (s.healthMsg || t('healthRun')) : t('healthRun'), () => runHealth(), s.healthBusy),
                 toolBtn('✕', closePanel)
               ),
               h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
@@ -1556,11 +1953,10 @@ window.__ModuleLoader__.load({
                   ? h('button', { type: 'button', onClick: stopSearch, style: { ...smallBtn, color: '#c0392b', fontWeight: 600 } }, t('stopLabel'))
                   : h('button', { type: 'button', onClick: () => runSearch(), style: { ...smallBtn, fontWeight: 600 } }, tr('searchButton'))
               ),
-              // 搜索设置：并发量 + 勾选参与并发查询的书源（默认记住上次选择）
-              h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, opacity: 0.85, cursor: 'pointer' }, onClick: () => store.set({ searchSettingsOpen: !s.searchSettingsOpen }) },
-                h('span', null, (s.searchSettingsOpen ? '▾ ' : '▸ ') + t('searchSettings', { n: s.searchConcurrency, m: selectedSearchSources().length }))
+              // 搜索设置：跳转设置页对应 tab（复用同一份视图，避免两处维护）
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, opacity: 0.85, cursor: 'pointer' }, onClick: () => store.set({ settingsOpen: true, settingsTab: 'search', panelView: 'read' }) },
+                h('span', null, '▸ ' + t('searchSettings', { n: s.searchConcurrency, m: selectedSearchSources().length }))
               ),
-              s.searchSettingsOpen ? searchSettingsView() : null,
               (s.searching || s.searchDone > 0)
                 ? h('div', { style: { fontSize: 11, opacity: 0.8 } },
                     s.searching ? t('searchPoolProgress', { done: s.searchDone, total: s.searchTotal, hits: s.searchHits, failed: s.searchFailed })
@@ -1662,13 +2058,21 @@ window.__ModuleLoader__.load({
             const okCount = community.filter(x => x.status === 'ok').length;
             return h('div', { style: viewStyle },
               h('div', { style: viewHeader },
-                toolBtn('← ' + tr('back'), () => store.set({ panelView: 'search' })),
+                toolBtn('← ' + tr('back'), () => store.set({ settingsTab: 'search', notice: '' })),
                 h('span', { style: { flex: 1, fontWeight: 600 } }, t('sourcesManageTitle')),
                 toolBtn(t('sourceAdd'), () => store.set({ editingSource: { index: -1, json: '' }, notice: '' })),
+                toolBtn(s.healthBusy ? (s.healthMsg || t('healthBusy')) : t('sourceHealthRun'), () => runHealth(), s.healthBusy),
                 toolBtn('✕', closePanel)
               ),
               h('div', { style: { fontSize: 11, opacity: 0.7 } },
                 t('sourcesSummary', { b: builtins.length, c: community.length, ok: okCount, n: customs.length })),
+              h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '2px 0' } },
+                toolBtn(t('sourceSelectAll'), () => selectAllSources('all')),
+                toolBtn(t('sourceSelectNone'), () => selectAllSources('none')),
+                toolBtn(t('sourceSelectInvalid'), () => selectAllSources('invalid')),
+                toolBtn(t('sourceBatchDelete', { n: (s.selectedSources || []).length }), batchDeleteSources),
+                h('span', { style: { fontSize: 11, opacity: 0.6 } }, t('sourceHealthHint'))
+              ),
               h('div', { style: { flex: 1, minHeight: 0, overflowY: 'auto' } },
                 h('div', { style: { opacity: 0.6, fontSize: 11, margin: '6px 0 2px' } }, t('sourcesBuiltinGroup')),
                 builtins.map((x) => h('div', { key: 'b:' + x.id, style: rowStyle },
@@ -1679,6 +2083,7 @@ window.__ModuleLoader__.load({
                 customs.length === 0
                   ? h('div', { style: { opacity: 0.55, fontSize: 11, padding: '4px 0' } }, t('sourcesCustomEmpty'))
                   : customs.map((x, i) => h('div', { key: 'c:' + i, style: rowStyle },
+                      h('input', { type: 'checkbox', checked: (s.selectedSources || []).includes('c:' + i), onChange: () => toggleSourceSelection('c:' + i), style: { flexShrink: 0, cursor: 'pointer' } }),
                       h('div', { style: { flex: 1, minWidth: 0 } },
                         h('div', { style: lineStyle }, x.bookSourceName || x.name || t('sourceNameFallback', { n: i + 1 })),
                         h('div', { style: { opacity: 0.55, fontSize: 11 } }, x.bookSourceUrl || '')),
@@ -1689,8 +2094,9 @@ window.__ModuleLoader__.load({
                 community.map((x) => {
                   const on = x.enabled !== false;
                   return h('div', { key: 'm:' + x.id, style: rowStyle },
+                    h('input', { type: 'checkbox', checked: (s.selectedSources || []).includes('m:' + x.id), onChange: () => toggleSourceSelection('m:' + x.id), style: { flexShrink: 0, cursor: 'pointer' } }),
                     h('div', { style: { flex: 1, minWidth: 0 } },
-                      h('div', { style: lineStyle }, (x.status === 'ok' ? '✔ ' : (x.status === 'partial' ? '△ ' : '? ')) + x.name),
+                      h('div', { style: lineStyle }, ((t('sourceCheckBadge')[x.status]) || '? ') + x.name),
                       h('div', { style: { opacity: 0.55, fontSize: 11 } }, x.host + (on ? '' : t('sourceDisabledTag')))),
                     h('button', { type: 'button', onClick: () => toggleCommunitySource(x.id), style: smallBtn }, on ? t('sourceDisable') : t('sourceEnable')),
                     h('button', { type: 'button', onClick: () => removeCommunitySource(x.id), style: smallBtn }, t('deleteLabel'))
@@ -1725,11 +2131,12 @@ window.__ModuleLoader__.load({
             toolBtn('⚙ ' + tr('settings'), () => store.set({ settingsOpen: !s.settingsOpen })),
             toolBtn(s.pinned ? '📌 ' + tr('unpin') : '📍 ' + tr('pin'), () => {
               cancelHide();
-              store.set({ pinned: !s.pinned }); persist();
+              store.set({ pinned: !s.pinned }); persistConfig();
             }),
-            toolBtn(tr('prevChapter'), () => goChapter(-1), !s.book || s.chapterIndex <= 0),
+            // 设置面板打开时隐藏切章导航（上一章/章节标题/下一章），关闭设置后保留
+            !isSettings ? toolBtn(tr('prevChapter'), () => goChapter(-1), !s.book || s.chapterIndex <= 0) : null,
             // 章节下拉：按钮只负责开合，弹层在根节点外层用 fixed 渲染（见 chapterMenu）
-            h('div', { style: { position: 'relative' } },
+            !isSettings ? h('div', { style: { position: 'relative' } },
               h('button', {
                 ref: chapterBtnRef, type: 'button', disabled: !s.book,
                 onClick: toggleChapterMenu,
@@ -1740,8 +2147,8 @@ window.__ModuleLoader__.load({
                   overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                 },
               }, s.book && s.book.chapters[s.chapterIndex] ? s.book.chapters[s.chapterIndex].title : tr('chapterPlaceholder'), ' ▾')
-            ),
-            toolBtn(tr('nextChapter'), () => goChapter(1), !s.book || s.chapterIndex >= s.book.chapters.length - 1),
+            ) : null,
+            !isSettings ? toolBtn(tr('nextChapter'), () => goChapter(1), !s.book || s.chapterIndex >= s.book.chapters.length - 1) : null,
             toolBtn('📚 ' + tr('shelfTitle'), () => store.set({ panelView: 'shelf', settingsOpen: false, open: true })),
             h('span', { style: { flex: 1, minWidth: 4 } }),
             h('span', { style: { opacity: 0.75, whiteSpace: 'nowrap' } },
@@ -1749,7 +2156,7 @@ window.__ModuleLoader__.load({
             toolBtn(tr('import'), () => fileRef.current && fileRef.current.click()),
             toolBtn('✕ ' + tr('close'), () => {
               cancelHide();
-              store.set({ open: false, pinned: false, settingsOpen: false, notice: '' }); persist();
+              store.set({ open: false, pinned: false, settingsOpen: false, notice: '' }); persistConfig();
             })
           );
 
@@ -1769,7 +2176,7 @@ window.__ModuleLoader__.load({
             onClick: () => {
               if (s.book && s.book.online) { chapterText = ''; store.set({ chapterIndex: i, pageIndex: 0, textVersion: (s.textVersion || 0) + 1 }); }
               else store.set({ chapterIndex: i, pageIndex: 0 });
-              persist(); setChapterMenuOpen(false);
+              persistProgress(); setChapterMenuOpen(false);
             },
             style: {
               display: 'block', width: '100%', textAlign: 'left', border: 'none',
@@ -1804,66 +2211,60 @@ window.__ModuleLoader__.load({
                 fontFamily: peff.fontFamily, fontSize: peff.fontSize, lineHeight: peff.lineHeight,
               },
             }, mainView) : null,
-            // 设置面板：独立大面板完整展示
-            s.settingsOpen ? h('div', {
+            // 设置面板：左侧目录 + 右侧内容（两栏）
+            ((tab) => s.settingsOpen ? h('div', {
               style: {
-                position: 'relative', flex: 1, minHeight: 0, background: panelBg, color: panelColor,
-                padding: '12px 16px 16px', overflowY: 'auto',
+                position: 'relative', flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden',
+                background: panelBg, color: panelColor,
                 fontFamily: peff.fontFamily, fontSize: peff.fontSize, lineHeight: peff.lineHeight,
               },
             },
-              h('div', { style: { position: 'sticky', top: 0, zIndex: 1, display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontWeight: 600, marginBottom: 4, padding: '2px 0 8px', background: panelBg } },
+              (() => {
+                const tabs = [
+                  ['panel', tr('panelGroup')],
+                  ['reader', tr('readerGroup')],
+                  ['chapter', tr('chapterGroup')],
+                  ['search', tr('settingsTabSearch')],
+                  ['sources', tr('sourcesManageTitle')],
+                  ['backup', tr('backupGroup')],
+                  ['action', tr('actionGroup')],
+                  ['style', tr('styleManage')],
+                ];
+                return h('div', {
+                  style: {
+                    width: 104, flexShrink: 0, borderRight: '1px solid rgba(120,140,170,0.28)',
+                    padding: '8px 6px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2,
+                  },
+                }, tabs.map(([id, label]) => h('button', {
+                  key: id, type: 'button',
+                  onClick: () => store.set({ settingsTab: id, notice: '' }),
+                  style: {
+                    textAlign: 'left', border: 'none', borderRadius: 6, cursor: 'pointer',
+                    padding: '6px 8px', fontSize: 12, background: tab === id ? 'rgba(120,140,170,0.22)' : 'transparent',
+                    color: 'inherit', fontWeight: tab === id ? 700 : 400,
+                  },
+                }, label)));
+              })(),
+              h('div', { style: { flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' } },
+              // 标题栏固定在右栏顶部，不随内容区滚动
+              h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontWeight: 600, padding: '10px 16px 8px', borderBottom: '1px solid rgba(120,140,170,0.22)' } },
                 h('span', null, tr('settingsTitle')),
                 h('button', {
                   type: 'button', onClick: () => store.set({ settingsOpen: false }),
                   style: { border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 13, padding: 0 },
                 }, '✕ ' + tr('done'))
               ),
-              // ---- 分组1：多套样式配置（保存当前 / 应用 / 删除）----
-              group(tr('profileGroup'),
-              h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 } },
-                h('input', {
-                  type: 'text', value: s.profileName || '', placeholder: tr('profileName'),
-                  onChange: e => store.set({ profileName: e.target.value }),
-                  style: { flex: 1, minWidth: 0, border: '1px solid rgba(120,140,170,0.4)', borderRadius: 5, background: 'transparent', color: 'inherit', fontSize: 12, padding: '3px 6px' },
-                }),
-                toolBtn(tr('profileSave'), () => {
-                  const name = String(store.get().profileName || '').trim();
-                  if (!name) { store.set({ notice: tr('profileEmptyName') }); return; }
-                  const p = { ...loadProfiles(), [name]: { ...store.get().style } };
-                  saveProfiles(p);
-                  store.set({ notice: t('profileSaved', { name }) });
-                })
-              ),
-              Object.keys(s.profiles || {}).length === 0
-                ? h('div', { style: { opacity: 0.6, fontSize: 12, marginBottom: 8 } }, tr('profileNone'))
-                : h('div', { style: { marginBottom: 8 } }, Object.keys(s.profiles).map(name =>
-                    h('div', { key: name, style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 } },
-                      h('span', { style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, name),
-                      toolBtn(tr('profileSelect'), () => {
-                        updateStyle({ ...DEFAULT_STYLE, ...(s.profiles[name] || {}) });
-                        store.set({ pos: null });
-                        if (s.book && fullText) store.set({ book: { ...s.book, chapters: detectChapters(fullText, store.get().style.customRegex) }, chapterIndex: 0, pageIndex: 0 });
-                        store.set({ notice: t('profileApplied', { name }) });
-                        persist();
-                      }),
-                      toolBtn(tr('profileDelete'), () => {
-                        if (typeof window !== 'undefined' && window.confirm && !window.confirm(t('profileConfirmDelete', { name }))) return;
-                        const p = { ...loadProfiles() }; delete p[name];
-                        saveProfiles(p);
-                        store.set({ notice: t('profileDeleted', { name }) });
-                      })
-                    )
-                  ))),
-              divider(),
-              // ===== 大分组A：设置面板样式（内含外观/边框/尺寸小分组）=====
-              bigGroup(tr('panelGroup'),
+              // 内容区独立滚动；提示放在滚动区顶部，随内容滚动
+              h('div', { style: { flex: 1, minHeight: 0, overflowY: 'auto', padding: '12px 16px 16px' } },
+              s.notice ? h('div', { style: noticeStyle, onClick: () => store.set({ notice: '' }) }, s.notice) : null,
+              // ---- tab: 设置面板样式 ----
+              tab === 'panel' ? bigGroup(tr('panelGroup'),
               // ---- 小分组2a：设置面板外观（完全独立于阅读区）----
               group(tr('panelStyleGroup'),
               h('label', { style: { display: 'flex', alignItems: 'flex-start', gap: 6, marginBottom: 10, cursor: 'pointer' } },
                 h('input', {
                   type: 'checkbox', checked: panelFollow,
-                  onChange: e => { updateStyle(e.target.checked ? PANEL_CLEAR : PANEL_FILL); persist(); },
+                  onChange: e => { updateStyle(e.target.checked ? PANEL_CLEAR : PANEL_FILL); persistConfig(); },
                 }),
                 h('span', null, h('span', null, tr('panelFollowLabel')), h('span', { style: { display: 'block', opacity: 0.65, fontSize: 11 } }, tr('followInputHint')))
               ),
@@ -1907,15 +2308,14 @@ window.__ModuleLoader__.load({
                 style: numberInputStyle,
               }), 'px'),
               ),
-              ), // 关闭大分组A：设置面板样式
-              // ===== 大分组B：阅读区样式（内含文字/边框/尺寸小分组）=====
-              bigGroup(tr('readerGroup'),
+              ) : null, // 关闭大分组A：设置面板样式
+              tab === 'reader' ? bigGroup(tr('readerGroup'),
               // ---- 小分组4a：阅读区文字与排版 ----
               group(tr('readerTextGroup'),
               h('label', { style: { display: 'flex', alignItems: 'flex-start', gap: 6, marginBottom: 10, cursor: 'pointer' } },
                 h('input', {
                   type: 'checkbox', checked: readerFollow,
-                  onChange: e => { updateStyle(e.target.checked ? READER_CLEAR : READER_FILL); store.set({ pos: null }); persist(); },
+                  onChange: e => { updateStyle(e.target.checked ? READER_CLEAR : READER_FILL); store.set({ pos: null }); persistConfig(); },
                 }),
                 h('span', null, h('span', null, tr('readerFollowLabel')), h('span', { style: { display: 'block', opacity: 0.65, fontSize: 11 } }, tr('followInputHint')))
               ),
@@ -1937,19 +2337,6 @@ window.__ModuleLoader__.load({
               }), Math.round((st.bgOpacity == null ? 1 : st.bgOpacity) * 100) + '%'),
               ),
               divider(),
-              // ---- 小分组4b：阅读区边框（与设置面板独立）----
-              group(tr('readerBorderGroup'),
-              settingRow(tr('borderRadius'), h('input', {
-                type: 'range', min: 0, max: 40, step: 1,
-                value: st.radiusValue !== '' && st.radiusValue != null ? Number(st.radiusValue) : Math.round(parseFloat(eff.radius) || 0),
-                onChange: e => updateStyle({ radiusValue: String(e.target.value) }),
-              }), (st.radiusValue !== '' && st.radiusValue != null ? st.radiusValue : (parseFloat(eff.radius) || 0)) + 'px'),
-              settingRow(tr('borderVisible'), h('input', {
-                type: 'checkbox', checked: st.borderVisible !== false,
-                onChange: e => updateStyle({ borderVisible: e.target.checked }),
-              })),
-              ),
-              divider(),
               // ---- 小分组4c：窗口尺寸（宽高用数字输入框，允许自由输入精确值）----
               group(tr('readerSizeGroup'),
               settingRow(tr('windowWidth'), h('input', {
@@ -1963,34 +2350,136 @@ window.__ModuleLoader__.load({
                 style: numberInputStyle,
               }), 'px'),
               ),
-              ), // 关闭大分组B：阅读区样式
-              divider(),
-              // ---- 分组6：章节识别 ----
-              group(tr('chapterGroup'),
+              ) : null, // 关闭大分组B：阅读区样式
+              tab === 'chapter' ? group(tr('chapterGroup'),
               h('div', { style: { fontSize: 12, marginTop: 2, opacity: 0.8 } }, tr('regexHint')),
               h('textarea', {
                 value: st.customRegex, rows: 2, placeholder: tr('customChapterRegex'),
                 onChange: e => updateStyle({ customRegex: e.target.value }),
                 style: { width: '100%', marginTop: 4, fontSize: 12, fontFamily: 'monospace', boxSizing: 'border-box' },
               }),
+              ) : null,
+              // ---- tab: 数据备份与恢复 ----
+              tab === 'backup' ? group(tr('backupGroup'),
+              h('div', { style: { fontSize: 12, marginTop: 2, opacity: 0.8 } }, tr('backupDirHint')),
+              h('div', { style: { fontSize: 11, opacity: 0.75, margin: '4px 0 6px', lineHeight: 1.5 } }, tr('backupKindHint')),
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' } },
+                toolBtn(s.backupBusy ? tr('backupBusy') : tr('backupNow'), () => runBackup(false, true), s.backupBusy),
+                BACKUP_KINDS.map(k => toolBtn(
+                  tr(k === 'config' ? 'backupConfig' : k === 'progress' ? 'backupProgress' : 'backupBooks') + (s.backupBusy ? '…' : ''),
+                  () => runBackup(false, false, k), s.backupBusy
+                ))
               ),
-              divider(),
-              // ---- 分组7：操作 ----
-              group(tr('actionGroup'),
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 } },
+                h('span', { style: { fontSize: 11, opacity: 0.7 } }, tr('backupInterval')),
+                h('select', {
+                  value: String(s.backupInterval),
+                  onChange: e => {
+                    saveBackupPrefs({ interval: Number(e.target.value) });
+                    scheduleBackup();
+                  },
+                  style: { fontSize: 12, background: 'transparent', color: 'inherit', border: '1px solid rgba(120,140,170,0.4)', borderRadius: 5, padding: '2px 4px' },
+                }, BACKUP_INTERVALS.map(x => h('option', { key: x.ms, value: String(x.ms) }, tr(x.key))))
+              ),
+              h('div', { style: { fontSize: 11, opacity: 0.65, marginBottom: 6 } }, tr('backupIntervalHint')),
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 } },
+                h('span', { style: { fontSize: 11, opacity: 0.7 } }, tr('backupKeepDays')),
+                h('select', {
+                  value: String(s.backupKeepDays == null ? 1 : s.backupKeepDays),
+                  onChange: e => saveBackupPrefs({ keepDays: Number(e.target.value) }),
+                  style: { fontSize: 12, background: 'transparent', color: 'inherit', border: '1px solid rgba(120,140,170,0.4)', borderRadius: 5, padding: '2px 4px' },
+                }, [[1, '1' + tr('backupKeepDayUnit')], [3, '3' + tr('backupKeepDayUnit')], [7, '7' + tr('backupKeepDayUnit')], [30, '30' + tr('backupKeepDayUnit')], [0, tr('backupKeepForever')]]
+                  .map(([v, label]) => h('option', { key: v, value: String(v) }, label)))
+              ),
+              h('div', { style: { fontSize: 11, opacity: 0.7, marginBottom: 6 } },
+                s.backupLastAt ? t('backupLastAt', { t: beijingTime(s.backupLastAt) }) : tr('backupNever')
+              ),
+              (s.backupHistory || []).length === 0
+                ? h('div', { style: { opacity: 0.6, fontSize: 12, marginBottom: 8 } }, tr('backupHistoryEmpty'))
+                : h('div', { style: { marginBottom: 8 } }, [
+                    h('div', { style: { display: 'flex', justifyContent: 'flex-end', marginBottom: 6 } },
+                      toolBtn(tr('backupDeleteAll'), () => deleteAllBackups(), s.backupBusy)
+                    ),
+                    ...(s.backupHistory || []).map(batch =>
+                    h('div', { key: batch.key, style: { marginBottom: 10, borderBottom: '1px solid rgba(120,140,170,0.18)', paddingBottom: 6 } },
+                      h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 } },
+                        h('span', { style: { flex: 1, minWidth: 0, fontSize: 11 } }, formatBackupTime(batch.label)),
+                        toolBtn(tr('backupRestoreAll'), () => restoreBatch(batch), s.backupBusy),
+                        toolBtn(tr('backupDeleteBatch'), () => deleteBatch(batch), s.backupBusy)
+                      ),
+                      (batch.files || []).map(file =>
+                        h('div', { key: file.name, style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 3 } },
+                          h('span', { style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 11, opacity: 0.8 }, title: file.name },
+                            '[' + tr(file.kind === 'config' ? 'backupKindConfig' : file.kind === 'progress' ? 'backupKindProgress' : file.kind === 'books' ? 'backupKindBooks' : 'backupKindAll') + '] ' + formatBackupTime(file.createdAt || file.name)
+                          ),
+                          toolBtn(tr('backupRestore'), () => restoreBackup(file.name), s.backupBusy),
+                          toolBtn(tr('backupDelete'), () => deleteBackup(file.name))
+                        )
+                      )
+                    ))
+                  ])
+              ) : null,
+              // ---- tab: 搜索设置 ----
+              tab === 'search' ? h('div', { style: { display: 'flex', flexDirection: 'column', height: '100%', boxSizing: 'border-box' } },
+                groupTitle(tr('settingsTabSearch')), searchSettingsView()
+              ) : null,
+              // ---- tab: 书源管理 ----
+              tab === 'sources' ? sourcesView() : null,
+              // ---- tab: 操作 ----
+              tab === 'action' ? group(tr('actionGroup'),
               h('div', { style: { display: 'flex', gap: 8, marginTop: 2, flexWrap: 'wrap' } },
                 toolBtn(tr('reset'), () => {
                   updateStyle({ ...DEFAULT_STYLE });
                   store.set({ pos: null });
                   if (s.book && fullText) store.set({ book: { ...s.book, chapters: detectChapters(fullText, '') }, chapterIndex: 0, pageIndex: 0 });
                 }),
-                toolBtn(tr('resetPos'), () => { store.set({ pos: null }); persist(); }),
+                toolBtn(tr('resetPos'), () => { store.set({ pos: null }); persistConfig(); }),
                 toolBtn(tr('done'), () => {
                   if (s.book && fullText) store.set({ book: { ...s.book, chapters: detectChapters(fullText, store.get().style.customRegex) } });
-                  store.set({ settingsOpen: false }); persist();
+                  store.set({ settingsOpen: false }); persistConfig();
                 })
               ),
-              )
-            ) : null,
+              ) : null,
+              // ---- tab: 样式管理（多套样式配置）----
+              tab === 'style' ? group(tr('styleManage'),
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 } },
+                h('input', {
+                  type: 'text', value: s.profileName || '', placeholder: tr('profileName'),
+                  onChange: e => store.set({ profileName: e.target.value }),
+                  style: { flex: 1, minWidth: 0, border: '1px solid rgba(120,140,170,0.4)', borderRadius: 5, background: 'transparent', color: 'inherit', fontSize: 12, padding: '3px 6px' },
+                }),
+                toolBtn(tr('profileSave'), () => {
+                  const name = String(store.get().profileName || '').trim();
+                  if (!name) { store.set({ notice: tr('profileEmptyName') }); return; }
+                  const p = { ...loadProfiles(), [name]: { ...store.get().style } };
+                  saveProfiles(p);
+                  store.set({ notice: t('profileSaved', { name }) });
+                })
+              ),
+              Object.keys(s.profiles || {}).length === 0
+                ? h('div', { style: { opacity: 0.6, fontSize: 12, marginBottom: 8 } }, tr('profileNone'))
+                : h('div', { style: { marginBottom: 8 } }, Object.keys(s.profiles).map(name =>
+                    h('div', { key: name, style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 } },
+                      h('span', { style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, name),
+                      toolBtn(tr('profileSelect'), () => {
+                        updateStyle({ ...DEFAULT_STYLE, ...(s.profiles[name] || {}) });
+                        store.set({ pos: null });
+                        if (s.book && fullText) store.set({ book: { ...s.book, chapters: detectChapters(fullText, store.get().style.customRegex) }, chapterIndex: 0, pageIndex: 0 });
+                        store.set({ notice: t('profileApplied', { name }) });
+                        persistConfig();
+                      }),
+                      toolBtn(tr('profileDelete'), () => {
+                        if (typeof window !== 'undefined' && window.confirm && !window.confirm(t('profileConfirmDelete', { name }))) return;
+                        const p = { ...loadProfiles() }; delete p[name];
+                        saveProfiles(p);
+                        store.set({ notice: t('profileDeleted', { name }) });
+                      })
+                    )
+                  ))
+              ) : null
+            )
+            )
+            ) : null)(s.settingsTab || 'panel'),
             // 工具栏固定在窗口最下方（弹窗模式不显示阅读工具栏）
             isPopup ? null : toolbar
           ), chapterMenu);
@@ -2014,12 +2503,11 @@ window.__ModuleLoader__.load({
           function group(label, ...children) {
             return h('div', null, groupTitle(label), ...children);
           }
-          // 大分组：把同类小分组收进一个带外框的容器（如「设置面板样式」「阅读区样式」）
+          // 大分组：把同类小分组收进一个容器（不再带外框，与其他 tab 保持一致）
           function bigGroup(label, ...children) {
             return h('div', {
               style: {
-                border: '1px solid rgba(120,140,170,0.28)', borderRadius: 8,
-                padding: '10px 12px 4px', margin: '10px 0 4px',
+                padding: 0, margin: '10px 0 4px',
               },
             },
               h('div', {
@@ -2043,6 +2531,9 @@ window.__ModuleLoader__.load({
 
         // 异步恢复书架与上次在读的书；不阻塞首帧，失败也不影响导入
         hydrate().catch(() => { /* 首次启动时书库不可用，忽略 */ });
+        // 备份历史与定时任务：宿主未就绪时历史为空不影响使用；到期时间按 lastAt 算，错过则启动即补
+        loadBackupHistory().catch(() => {});
+        scheduleBackup();
 
         ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
           name: 'conversation.input.left', id: 'novel-reader-trigger', order: 6, label: () => tr('name'), locale: NS,

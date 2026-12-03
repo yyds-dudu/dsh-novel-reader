@@ -4,9 +4,16 @@
  */
 import { resolveSource, BUILTIN_SOURCES, communityList } from './lib/sources/index.js';
 import { createLegadoSource, isLegadoSource } from './lib/legado.js';
+import { mkdir, writeFile, readFile, readdir, unlink, rename } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 
 const PREFIX = '/api/dsh-novel-reader';
 const MAX_TEXT = 1_500_000;
+const BACKUP_DIR_NAME = 'novel-reader-backups';
+// 文件名：novel-reader-[config|progress|books]-<时间戳>.json（v2 分类），或旧版 novel-reader-<时间戳>.json（v1）
+// 时间戳：新格式北京时间 'YYYY-MM-DD HH-mm-ss'，旧格式 UTC 'YYYY-MM-DDTHH-mm-ss-SSSZ'
+const BACKUP_FILE_RE = /^novel-reader-(?:(?:config|progress|books)-)?(?:\d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}|\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z)\.json$/;
 
 function errorMessage(error) {
   const raw = error instanceof Error ? error.message : String(error);
@@ -147,11 +154,116 @@ async function handleContent(request) {
   } catch (error) { return fail(error); }
 }
 
+
+// ---- 数据备份：把浏览器半导出的 JSON 写到 DSH 数据目录，并可列出/恢复/删除 ----
+// 目录固定为 ~/.dsh/novel-reader-backups/（跟随 DSH_HOME 环境变量）。
+// 与官方 resolveDshHome 一致：$DSH_HOME（空白视为未设）优先，默认 ~/.dsh。
+// 不依赖 ctx.dshHomePath：该服务未在 inject 中声明，访问会抛错，导致备份路由无法注册。
+function backupDir(ctx) {
+  const home = process.env.DSH_HOME;
+  const root = home && home.trim() ? home : join(homedir(), '.dsh');
+  return join(root, BACKUP_DIR_NAME);
+}
+function backupPath(ctx, name) {
+  if (!BACKUP_FILE_RE.test(name)) throw new Error('无效的备份文件名');
+  return backupDir(ctx) + '/' + name;
+}
+
+/** 保存一份备份：body = { name, data }。文件名由浏览器半按时间戳生成并做白名单校验。 */
+async function handleBackupSave(request, ctx) {
+  try {
+    const body = await readBody(request);
+    const name = String(body.name || '');
+    backupPath(ctx, name); // 校验文件名，防路径穿越
+    const data = body.data;
+    if (!data || typeof data !== 'object') throw new Error('备份内容无效');
+    const dir = backupDir(ctx);
+    await mkdir(dir, { recursive: true });
+    const file = backupPath(ctx, name);
+    const tmp = file + '.tmp';
+    const json = JSON.stringify(data);
+    await writeFile(tmp, json, 'utf8');
+    await rename(tmp, file);
+    return Response.json({ ok: true, name, directory: dir, bytes: Buffer.byteLength(json) });
+  } catch (error) { return fail(error); }
+}
+
+/** 列出所有备份（按文件名倒序，最新的在前）。 */
+async function handleBackupList(ctx) {
+  try {
+    const dir = backupDir(ctx);
+    let names = [];
+    try { names = await readdir(dir); } catch (error) {
+      if (error && error.code === 'ENOENT') return Response.json({ ok: true, items: [], directory: dir });
+      throw error;
+    }
+    const items = names.filter(n => BACKUP_FILE_RE.test(n)).sort().reverse().map(name => {
+      // 文件名时间戳 → ISO：新北京时间 'YYYY-MM-DD HH-mm-ss' 带 +08:00；旧 UTC 照旧
+      const stamp = name.replace(/^novel-reader-(?:(?:config|progress|books)-)?/, '').replace(/\.json$/, '');
+      const bj = /^(\d{4}-\d{2}-\d{2}) (\d{2})-(\d{2})-(\d{2})$/.exec(stamp);
+      const iso = bj ? bj[1] + 'T' + bj[2] + ':' + bj[3] + ':' + bj[4] + '+08:00'
+        : stamp.replace(/T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/, 'T$1:$2:$3.$4Z');
+      return { name, createdAt: iso };
+    });
+    return Response.json({ ok: true, items, directory: dir });
+  } catch (error) { return fail(error); }
+}
+
+/** 读取一份备份内容，供浏览器半恢复。 */
+async function handleBackupRestore(request, ctx) {
+  try {
+    const body = await readBody(request);
+    const file = backupPath(ctx, String(body.name || ''));
+    const text = await readFile(file, 'utf8');
+    const data = JSON.parse(text);
+    if (!data || data.format !== 'dsh-novel-reader-backup') throw new Error('备份文件格式不正确');
+    return Response.json({ ok: true, data });
+  } catch (error) { return fail(error); }
+}
+
+/** 删除一份备份。 */
+async function handleBackupDelete(request, ctx) {
+  try {
+    const body = await readBody(request);
+    const file = backupPath(ctx, String(body.name || ''));
+    await unlink(file);
+    return Response.json({ ok: true });
+  } catch (error) { return fail(error); }
+}
+
 // 浏览器半通过 connection 的 fetch 通道访问同源路由；不声明 inject 会在构造时抛错，
 // 导致整条插件条目不激活（客户端半也随之消失）。
 export const inject = ['connection'];
 
 export function apply(ctx) {
+  ctx.effect(() => {
+    return ctx.connection.fetch.register({
+      path: PREFIX + '/backup/save',
+      methods: ['POST'], requestBody: 'buffered',
+      fetch: (req) => handleBackupSave(req, ctx),
+    });
+  }, 'dsh-novel-reader: 备份保存路由');
+  ctx.effect(() => {
+    return ctx.connection.fetch.register({
+      path: PREFIX + '/backup/list',
+      methods: ['POST'], requestBody: 'buffered',
+      fetch: () => handleBackupList(ctx),
+    });
+  }, 'dsh-novel-reader: 备份列表路由');
+  ctx.effect(() => {
+    return ctx.connection.fetch.register({
+      path: PREFIX + '/backup/restore',
+      methods: ['POST'], requestBody: 'buffered',
+      fetch: (req) => handleBackupRestore(req, ctx),
+    });
+  }, 'dsh-novel-reader: 备份恢复路由');
+  ctx.effect(() => {
+    return ctx.connection.fetch.register({
+      path: PREFIX + '/backup/delete',
+      methods: ['POST'], requestBody: 'buffered',
+      fetch: (req) => handleBackupDelete(req, ctx),
+    });
+  }, 'dsh-novel-reader: 备份删除路由');
   ctx.effect(() => ctx.connection.fetch.register({
     path: PREFIX + '/sources',
     methods: ['POST'],
