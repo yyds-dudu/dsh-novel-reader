@@ -397,3 +397,24 @@
 - [ ] GitHub：待 git add -A / commit / push origin main
 - [ ] npm：待用户交互终端 npm publish --access public
 **说明**：本机无 gh CLI/GITHUB_TOKEN，市场 PR 需浏览器手动或用户提供 token；npm token E401 失效且不交互 shell 遇 EOTP 会遮授权链接，故由用户自发布。
+
+## 2026-12-03 追加：GitHub 已推送 + 截图隐私清理（用户 m00304）
+
+**GitHub**：commit `7bcdf1c`（v1.4.0）+ `3930720`（docs 状态更新）已推送 `origin/main`，工作区干净。
+
+**需求（用户 m00304）**：「你的截图中存在我个人信息，这些需要去掉，只保留插件本身的东西即可」，附标注图圈出 DSH 侧边栏。
+
+**审计结论**：个人信息全在 DSH 宿主 UI（左侧栏账号 ID 2112621240、今日费用 ¥1.6531/¥2.4007、昵称「清风定何物”、会话时间戳 12/02 14:39、工作区名；底部状态栏 tok/s、缓存命中、本会话 ¥0.3292、模型名 Hy4 flash）；插件弹窗本身无个人账号。
+
+**处理（全部完成）**
+- [x] 用 runtime 自带 Pillow（/Users/zhangxuan/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/bin/python3）按 vision 测得的弹窗矩形裁剪 5 张全屏图：online-search(458,308,1000,898)、sources(287,310,825,890)、search-settings(458,308,1002,898)、online-shelf(284,310,826,890)、online-reading(295,445,1135,860)
+- [x] screenshot-1.png 裁掉 y115-145 的 DSH 底部状态栏（保留 1100x115）；screenshot-2.png 裁掉右缘宿主碎片（保留 575x570）
+- [x] screenshot-3.png 整张是 DSH 输入框状态栏、无插件内容 → 删除文件并删掉 README.md 第 38-40 行引用
+- [x] 删除临时备份目录 docs/.originals（含未裁剪原图，会被 npm pack 打进包）
+- [x] 逐张 vision 复核 7 张图：侧边栏/底部状态栏/开始页卡片/输入框四类宿主元素均为「无」
+- [x] npm pack --dry-run 确认包内仅含裁剪后截图；grep 确认无 screenshot-3 残留
+- [x] commit `dde3b8a` 已推送 origin/main，工作区干净；PUBLISH.md 状态同步更新
+
+**踩坑**：系统 python3 无 Pillow，改用 runtime 内置 python（Pillow 12.3.0）；CUA getScreenshot 在 hy4flash 模型不可用，改用 screencapture -x -R；弹窗边界靠 vision_describe 多次量取才定准（首次并行 6 张 vision 调用 120s 超时，改 2 张/批成功）。
+
+**仍待办**：npm 1.4.0 由用户在交互终端 `npm publish --access public`（本机 token E401）。
