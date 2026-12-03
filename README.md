@@ -57,10 +57,6 @@
 
 ![在线书架截图](docs/screenshot-online-shelf.png)
 
-> 另附结构示意图供参考：
->
-> ![小说阅读器结构示意图](docs/preview.svg)
-
 ## 安装
 
 ### 方式一：npm（推荐）
